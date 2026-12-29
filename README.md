@@ -1,31 +1,25 @@
 <div align="center">
   <img src="assets/icon/icon.png" alt="Aeri app icon" width="96">
-  <h1>Aeri</h1>
-  <p><strong>YouTube Music in a fast, native desktop app.</strong></p>
-  <p>Built in Rust with egui and rodio. No Electron, no browser-based player, and around 130 MB of memory while playing.</p>
-  <p>Aeri used to be called ytm-rs. This repository, the command and some file names still use that name.</p>
+  <h1>Aeri Mobile</h1>
+  <p><strong>Native Android port of <a href="https://github.com/grapedjuice/aeri">Aeri</a> — YouTube Music in a fast, native app.</strong></p>
+  <p>Built in Rust with egui and rodio. No Electron, no browser-based player — native rendering and audio playback on Android 14+ as well as desktop.</p>
+  <p>This repository is a fork of <a href="https://github.com/grapedjuice/aeri">grapedjuice/aeri</a> (formerly <code>ytm-rs</code>) bringing Aeri to Android while keeping desktop builds intact.</p>
 
   <p>
-    <a href="https://github.com/grapedjuice/aeri/releases/latest"><img src="https://img.shields.io/github/v/release/grapedjuice/aeri?style=flat-square&color=ff4e45" alt="Latest release"></a>
-    <a href="https://github.com/grapedjuice/aeri/releases"><img src="https://img.shields.io/github/downloads/grapedjuice/aeri/total?style=flat-square&color=ff4e45" alt="Downloads"></a>
-    <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-333?style=flat-square" alt="Platforms">
-    <a href="LICENSE"><img src="https://img.shields.io/github/license/grapedjuice/aeri?style=flat-square&color=333" alt="License: GPL-3.0"></a>
-    <a href="https://ko-fi.com/grapedjuice"><img src="https://img.shields.io/badge/Ko--fi-support-ff4e45?style=flat-square&logo=kofi&logoColor=white" alt="Support on Ko-fi"></a>
-    <a href="https://discord.gg/wj9ycNgHV6"><img src="https://img.shields.io/badge/Discord-join-5865f2?style=flat-square&logo=discord&logoColor=white" alt="Join the Discord"></a>
+    <a href="https://github.com/NextXierra/aeri-mobile/releases"><img src="https://img.shields.io/github/v/release/NextXierra/aeri-mobile?include_prereleases&style=flat-square&color=ff4e45" alt="Latest release"></a>
+    <a href="https://github.com/NextXierra/aeri-mobile/releases"><img src="https://img.shields.io/github/downloads/NextXierra/aeri-mobile/total?style=flat-square&color=ff4e45" alt="Downloads"></a>
+    <img src="https://img.shields.io/badge/platform-Android%2014%2B%20%7C%20Windows%20%7C%20macOS%20%7C%20Linux-333?style=flat-square" alt="Platforms">
+    <a href="LICENSE"><img src="https://img.shields.io/github/license/NextXierra/aeri-mobile?style=flat-square&color=333" alt="License: GPL-3.0"></a>
+    <a href="https://github.com/grapedjuice/aeri"><img src="https://img.shields.io/badge/upstream-grapedjuice%2Faeri-333?style=flat-square&logo=github" alt="Upstream Aeri"></a>
   </p>
 
   <p>
-    <a href="https://aerimusic.app/">Website</a> ·
-    <a href="https://github.com/grapedjuice/aeri/releases/latest">Download</a> ·
-    <a href="#features">Features</a> ·
+    <a href="https://github.com/NextXierra/aeri-mobile/releases">Download APK</a> ·
+    <a href="#aeri-mobile-android">Android Features</a> ·
     <a href="#installation">Installation</a> ·
     <a href="#building-from-source">Build from source</a> ·
-    <a href="https://github.com/grapedjuice/aeri/discussions">Discussions</a> ·
-    <a href="https://discord.gg/wj9ycNgHV6">Discord</a>
-  </p>
-
-  <p>
-    <a href="https://trendshift.io/repositories/297103?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-297103" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/297103" alt="grapedjuice%2Faeri | Trendshift" width="250" height="55"/></a>
+    <a href="https://github.com/NextXierra/aeri-mobile/issues">Issues</a> ·
+    <a href="https://github.com/grapedjuice/aeri">Upstream Aeri</a>
   </p>
 </div>
 
@@ -33,9 +27,18 @@
   <img src="docs/readme/v3/hero.webp" alt="Aeri playing the cure by Olivia Rodrigo with synced lyrics in the Apple Music theme, in front of the Home page, with the mini player floating over both" width="100%">
 </p>
 
+## Aeri Mobile (Android)
+
+**Aeri Mobile** ports the full native Rust core of [Aeri](https://github.com/grapedjuice/aeri) (`egui` + `rodio` + `android-activity`) to Android without changing the desktop experience:
+
+- **Mobile-adapted interface:** portrait bottom navigation bar, floating mini player, touch scrolling & swipe gestures, full-screen Now Playing with synced karaoke lyrics and animated artwork backgrounds, and safe-area / gesture-bar insets.
+- **Background playback & system media controls:** foreground `MediaPlaybackService` with `MediaSessionCompat`, lock-screen / notification / Control Center / Dynamic Island (HyperIsland) controls, audio focus & ducking, and clean shutdown when swiped away from Recents.
+- **Native Android integration:** soft-keyboard (IME) text input, Google & Spotify sign-in via Android WebView, native storage pickers, and song downloads published into `Music/Aeri`.
+- **Multi-ABI release builds:** signed native release APKs for `arm64-v8a`, `armeabi-v7a`, `x86_64`, and `universal` (Android 14 / API 34+).
+
 ## Why Aeri
 
-Most YouTube Music desktop apps are the website running in a hidden browser. Aeri draws everything itself, so it starts quickly, stays light and leaves your memory for everything else.
+Most YouTube Music apps are the website running in a hidden browser. Aeri draws everything itself, so it starts quickly, stays light and leaves your memory for everything else.
 
 | | Aeri | YouTube Music in Chrome | Pear Desktop |
 | --- | --- | --- | --- |
@@ -48,6 +51,7 @@ Most YouTube Music desktop apps are the website running in a hidden browser. Aer
 
 ## Table of contents
 
+- [Aeri Mobile (Android)](#aeri-mobile-android)
 - [Why Aeri](#why-aeri)
 - [Features](#features)
 - [Screenshots](#screenshots)
@@ -125,18 +129,32 @@ Community themes live on [themes.aerimusic.app](https://themes.aerimusic.app), w
 
 ## Installation
 
-Downloads for every platform are on the [latest release](https://github.com/grapedjuice/aeri/releases/latest). Once installed, Aeri keeps itself up to date; you can turn this off, or switch to nightly builds, in **Settings › About › Updates**.
-
-File names below start with `aeri`. Each file is also there under the app's old name, starting with `ytm-rs`, so that older versions can update; the two are the same. Releases from before the rename have only the old names.
-
-Update checks use GitHub's API, which allows 60 requests an hour without a token, shared by everyone on your IP address. Behind a busy VPN, proxy or shared network, that can run out. If Settings says GitHub is limiting update checks, create a [personal access token](https://github.com/settings/personal-access-tokens/new) (it needs no permissions; public repositories only) and set it as the `YTM_GITHUB_TOKEN` environment variable. Aeri sends it only to `api.github.com`.
+Android APK releases are published on [NextXierra/aeri-mobile Releases](https://github.com/NextXierra/aeri-mobile/releases). Desktop downloads are on upstream [grapedjuice/aeri releases](https://github.com/grapedjuice/aeri/releases/latest).
 
 Aeri collects nothing about you; see [Privacy](PRIVACY.md) for every service it talks to and why.
 
 <details open>
+<summary><b>Android (Android 14+ / API 34+)</b></summary>
+
+Download the release APK matching your device from [Aeri Mobile Releases](https://github.com/NextXierra/aeri-mobile/releases) and install it:
+
+| File | Devices |
+| --- | --- |
+| `Aeri-<version>-arm64-v8a-release.apk` | Most modern 64-bit Android phones and tablets (**recommended**) |
+| `Aeri-<version>-armeabi-v7a-release.apk` | 32-bit ARM Android devices |
+| `Aeri-<version>-x86_64-release.apk` | Android emulators, Chromebooks, and x86_64 tablets |
+| `Aeri-<version>-universal-release.apk` | Works on all supported ABIs above (larger download) |
+
+Once installed, future signed release builds can be installed directly over the existing app without uninstalling or losing your data. (If switching from an earlier debug build, uninstall the debug APK once first.)
+
+</details>
+
+<details>
 <summary><b>Windows</b></summary>
 
 Download `aeri-setup-<version>.exe` and run it. Most PCs (Intel or AMD) need this one. The `-arm64` files are only for Windows on ARM PCs, such as Snapdragon laptops, and won't run on any other PC. It installs for the current user without administrator access, and adds a Start menu shortcut and an uninstall entry in Windows Settings.
+
+File names start with `aeri`. Once installed, desktop Aeri keeps itself up to date (configurable in **Settings › About › Updates**; set `YTM_GITHUB_TOKEN` if you hit GitHub's 60 req/hr unauthenticated limit).
 
 </details>
 
@@ -216,11 +234,37 @@ Sign-ins are still kept by the system (Credential Manager, Keychain or your keyr
 You need the [Rust toolchain](https://rustup.rs/).
 
 ```sh
-git clone https://github.com/grapedjuice/aeri.git
-cd aeri
+git clone https://github.com/NextXierra/aeri-mobile.git
+cd aeri-mobile
 ```
 
 <details open>
+<summary><b>Android</b></summary>
+
+Requires JDK 17+, Android SDK (platform 37), Android NDK (`28.2.13676358`), and [`cargo-ndk`](https://github.com/bbqsrc/cargo-ndk):
+
+```sh
+rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+cargo install cargo-ndk
+```
+
+Set `ANDROID_HOME` and `ANDROID_NDK_HOME`, then build:
+
+```sh
+# Debug APKs
+./android/gradlew -p android assembleDebug
+
+# Signed Release APKs (multi-ABI + universal)
+# Provide android/keystore.properties (storeFile, storePassword, keyAlias, keyPassword)
+# or env vars AERI_KEYSTORE_PATH, AERI_KEYSTORE_PASSWORD, AERI_KEY_ALIAS, AERI_KEY_PASSWORD
+./android/gradlew -p android assembleRelease
+```
+
+The release APKs are output to `android/app/build/outputs/apk/release/` (`arm64-v8a`, `armeabi-v7a`, `x86_64`, and `universal`).
+
+</details>
+
+<details>
 <summary><b>Windows</b></summary>
 
 Install the MSVC C++ build tools, then:
@@ -278,7 +322,7 @@ The relay in `server/` is a separate Cloudflare Worker, also in Rust ([workers-r
 
 ## Contributing
 
-Found a bug or have an idea? [Open an issue](https://github.com/grapedjuice/aeri/issues). Questions, or a setup to show off? Head to [Discussions](https://github.com/grapedjuice/aeri/discussions), or chat with us on [Discord](https://discord.gg/wj9ycNgHV6). Pull requests are welcome: see [Contributing to Aeri](CONTRIBUTING.md) for how. So are translations: see [Translating Aeri](TRANSLATING.md).
+Found an Android bug or mobile idea? [Open an issue on aeri-mobile](https://github.com/NextXierra/aeri-mobile/issues). For upstream desktop Aeri issues, discussions, or community chat, visit [grapedjuice/aeri](https://github.com/grapedjuice/aeri), [Discussions](https://github.com/grapedjuice/aeri/discussions), or [Discord](https://discord.gg/wj9ycNgHV6). Pull requests are welcome: see [Contributing to Aeri](CONTRIBUTING.md) for how. So are translations: see [Translating Aeri](TRANSLATING.md).
 
 > [!CAUTION]
 > **The lyrics proxy is for Aeri only**
