@@ -3149,40 +3149,63 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect) {
     }
     let words = settings_words(&app.settings_query);
     FILTER.set(SettingsFilter { words, ..Default::default() });
+    let mobile = super::mobile_portrait(ctx);
+    let full = ctx.content_rect();
+    let area_rect = if mobile { full } else { region };
     let narrow = region.width() < SETTINGS_NARROW;
     // Clear of the window's own buttons, which stay over it.
     let top = if super::titlebar::custom() || cfg!(target_os = "macos") { 44.0 } else { 16.0 };
-    let sheet = if narrow {
+    let sheet = if mobile {
+        full
+    } else if narrow {
         region.with_min_y(region.top() + top)
     } else {
         let room = Rect::from_min_max(pos2(region.left() + 32.0, region.top() + top), pos2(region.right() - 32.0, region.bottom() - 20.0));
         Rect::from_center_size(room.center(), room.size().min(SETTINGS_MAX))
     };
-    let sheet = sheet.translate(vec2(0.0, (1.0 - theme::ease_out(e)) * 14.0));
+    let sheet = if mobile { sheet } else { sheet.translate(vec2(0.0, (1.0 - theme::ease_out(e)) * 14.0)) };
     // Over the queue, when it floats over the page too.
     let layer = egui::LayerId::new(egui::Order::Middle, egui::Id::unique("settings-sheet"));
     ctx.move_to_top(layer);
     // The sheet stops above the player bar so the bar stays usable, but its scrim covers the
     // whole window so the bar does not remain visually bright under Settings.
-    ctx.layer_painter(layer).rect_filled(ctx.content_rect(), 0.0, theme::shade(0.45 * e));
-    egui::Area::new(egui::Id::unique("settings-sheet")).order(egui::Order::Middle).fixed_pos(region.min).constrain(false).show(ctx, |ui| {
-        ui.set_clip_rect(region);
+    if !mobile {
+        ctx.layer_painter(layer).rect_filled(ctx.content_rect(), 0.0, theme::shade(0.45 * e));
+    }
+    egui::Area::new(egui::Id::unique("settings-sheet")).order(egui::Order::Middle).fixed_pos(area_rect.min).constrain(false).show(ctx, |ui| {
+        ui.set_clip_rect(area_rect);
         // The app shows through, dimmed, and a click on it closes Settings.
-        let scrim = ui.allocate_rect(region, Sense::click());
-        super::titlebar::drag_area(ui, Rect::from_min_size(region.min, vec2(region.width(), top)), "settings-scrim");
+        let scrim = ui.allocate_rect(area_rect, Sense::click());
+        if !mobile {
+            super::titlebar::drag_area(ui, Rect::from_min_size(region.min, vec2(region.width(), top)), "settings-scrim");
+        }
         ui.multiply_opacity(e);
         let frame = super::notes::surface();
         let [r, g, b, _] = frame.fill.to_srgba_unmultiplied();
-        let radius = if narrow { egui::CornerRadius { nw: frame.corner_radius.nw, ne: frame.corner_radius.ne, sw: 0, se: 0 } } else { frame.corner_radius };
+        let radius = if mobile {
+            egui::CornerRadius::ZERO
+        } else if narrow {
+            egui::CornerRadius { nw: frame.corner_radius.nw, ne: frame.corner_radius.ne, sw: 0, se: 0 }
+        } else {
+            frame.corner_radius
+        };
         let frame = frame.fill(Color32::from_rgb(r, g, b)).corner_radius(radius);
-        ui.painter().add(if narrow { frame.shadow(egui::epaint::Shadow::NONE) } else { frame }.paint(sheet));
+        let frame = if mobile {
+            frame.stroke(egui::Stroke::NONE).shadow(egui::epaint::Shadow::NONE)
+        } else if narrow {
+            frame.shadow(egui::epaint::Shadow::NONE)
+        } else {
+            frame
+        };
+        ui.painter().add(frame.paint(sheet));
         // Clicks on the sheet are its own.
         ui.interact(sheet, ui.scope_id().with("sheet"), Sense::click());
         let line = egui::Stroke::new(1.0, theme::glass(0.07));
         if narrow {
-            settings_header(app, ui, Rect::from_min_size(sheet.min, vec2(sheet.width(), SETTINGS_HEAD)), true);
-            ui.painter().hline(sheet.x_range(), sheet.top() + SETTINGS_HEAD, line);
-            let below = sheet.with_min_y(sheet.top() + SETTINGS_HEAD + 1.0);
+            let content = if mobile { region } else { sheet };
+            settings_header(app, ui, Rect::from_min_size(content.min, vec2(content.width(), SETTINGS_HEAD)), true);
+            ui.painter().hline(content.x_range(), content.top() + SETTINGS_HEAD, line);
+            let below = content.with_min_y(content.top() + SETTINGS_HEAD + 1.0);
             if app.settings_page && !filtering() {
                 settings_body(app, ui, below);
             } else {
@@ -3209,7 +3232,7 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect) {
             ui.painter().hline(main.x_range(), main.top() + SETTINGS_HEAD, line);
             settings_body(app, ui, main.with_min_y(main.top() + SETTINGS_HEAD + 1.0));
         }
-        if scrim.clicked() {
+        if !mobile && scrim.clicked() {
             app.settings_open = false;
         }
     });

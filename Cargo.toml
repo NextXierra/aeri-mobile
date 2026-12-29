@@ -122,6 +122,7 @@ rquickjs = { version = "0.15.0", features = ["bindgen"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots", "gzip", "json", "socks"] }
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+ron = "0.12"
 
 [target.'cfg(windows)'.dependencies]
 # Sing on the GPU through DirectML.

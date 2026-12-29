@@ -10,4 +10,5 @@ object NativeBridge {
     @JvmStatic external fun nativeOnDeepLink(url: String)
     @JvmStatic external fun nativeSetAppInBackground(inBackground: Boolean)
     @JvmStatic external fun nativeOpenNowPlaying()
+    @JvmStatic external fun nativeFlushState()
 }

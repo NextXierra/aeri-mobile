@@ -8,6 +8,20 @@ plugins {
 val ndkVersionValue = "28.2.13676358"
 val skipRustBuild = (project.findProperty("skipRustBuild") as String?)?.toBoolean() ?: false
 
+val allAbiTriples = mapOf(
+    "arm64-v8a" to "aarch64-linux-android",
+    "armeabi-v7a" to "arm-linux-androideabi",
+    "x86_64" to "x86_64-linux-android",
+)
+val requestedAbis = (project.findProperty("abis") as String?)
+    ?.split(",")
+    ?.map { it.trim() }
+    ?.filter { it in allAbiTriples }
+    ?.takeIf { it.isNotEmpty() }
+    ?: allAbiTriples.keys.toList()
+val buildUniversal = (project.findProperty("universal") as String?)?.toBoolean()
+    ?: (requestedAbis.size > 1)
+
 val keystoreProperties = Properties().apply {
     val f = rootProject.file("keystore.properties")
     if (f.isFile) {
@@ -38,16 +52,16 @@ android {
         applicationId = "app.aerimusic.aeri"
         minSdk = 34
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.5.1"
+        versionCode = 2
+        versionName = "0.5.1-mobile.2"
     }
 
     splits {
         abi {
             isEnable = true
             reset()
-            include("arm64-v8a", "armeabi-v7a", "x86_64")
-            isUniversalApk = true
+            include(*requestedAbis.toTypedArray())
+            isUniversalApk = buildUniversal
         }
     }
 
@@ -90,11 +104,7 @@ val sdkDir = System.getenv("ANDROID_HOME") ?: "/opt/android-sdk"
 val ndkDir = System.getenv("ANDROID_NDK_HOME") ?: "$sdkDir/ndk/$ndkVersionValue"
 val ndkSysroot = "$ndkDir/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
 
-val abiTriples = mapOf(
-    "arm64-v8a" to "aarch64-linux-android",
-    "armeabi-v7a" to "arm-linux-androideabi",
-    "x86_64" to "x86_64-linux-android",
-)
+val abiTriples = allAbiTriples.filterKeys { it in requestedAbis }
 
 val copyLibCppTasks = abiTriples.map { (abi, triple) ->
     val suffix = abi.replace("-", "").replaceFirstChar { it.uppercase() }
@@ -115,11 +125,12 @@ fun registerRustBuildTask(name: String, release: Boolean) = tasks.register<Exec>
     environment("BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android", "--sysroot=$ndkSysroot")
     environment("BINDGEN_EXTRA_CLANG_ARGS_armv7_linux_androideabi", "--sysroot=$ndkSysroot")
     environment("BINDGEN_EXTRA_CLANG_ARGS_x86_64_linux_android", "--sysroot=$ndkSysroot")
-    val cmd = mutableListOf(
-        "cargo", "ndk",
-        "-t", "arm64-v8a",
-        "-t", "armeabi-v7a",
-        "-t", "x86_64",
+    val cmd = mutableListOf("cargo", "ndk")
+    for (abi in requestedAbis) {
+        cmd += "-t"
+        cmd += abi
+    }
+    cmd += listOf(
         "--platform", "34",
         "-o", File(project.projectDir, "src/main/jniLibs").absolutePath,
         "build", "--lib",

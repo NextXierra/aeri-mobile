@@ -438,6 +438,7 @@ class MediaPlaybackService : Service() {
     override fun onTaskRemoved(rootIntent: Intent?) {
         runCatching { NativeBridge.nativeOnMediaAction(ACTION_DUCK, 0L) }
         runCatching { NativeBridge.nativeOnMediaAction(ACTION_STOP, 0L) }
+        runCatching { NativeBridge.nativeFlushState() }
         unregisterNoisy()
         releaseFocus()
         pausedByTransientFocus = false
@@ -449,6 +450,7 @@ class MediaPlaybackService : Service() {
         super.onTaskRemoved(rootIntent)
         // Recents swipe = full close: let the pause/state save land, then end the process.
         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            runCatching { NativeBridge.nativeFlushState() }
             android.os.Process.killProcess(android.os.Process.myPid())
         }, 450L)
     }

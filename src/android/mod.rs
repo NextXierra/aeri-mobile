@@ -30,9 +30,65 @@ static JAVA_VM: OnceLock<JavaVM> = OnceLock::new();
 static ACTIVITY: OnceLock<Global<JObject<'static>>> = OnceLock::new();
 static DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
 static EGUI_CTX: OnceLock<egui::Context> = OnceLock::new();
+static APP_REF: OnceLock<Arc<Mutex<ui::App>>> = OnceLock::new();
+static SAVE_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
 static IN_BACKGROUND: AtomicBool = AtomicBool::new(false);
 static OPEN_NP_PENDING: AtomicBool = AtomicBool::new(false);
 static BG_WAKE: LazyLock<(Mutex<u64>, Condvar)> = LazyLock::new(|| (Mutex::new(0), Condvar::new()));
+
+struct RonMapStorage(std::collections::HashMap<String, String>);
+
+impl eframe::Storage for RonMapStorage {
+    fn get_string(&self, key: &str) -> Option<String> {
+        self.0.get(key).cloned()
+    }
+
+    fn set_string(&mut self, key: &str, value: String) {
+        self.0.insert(key.to_owned(), value);
+    }
+
+    fn remove_string(&mut self, key: &str) {
+        self.0.remove(key);
+    }
+
+    fn flush(&mut self) {}
+}
+
+pub fn persist_app_ron(app: &mut ui::App) {
+    let _guard = SAVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = data_dir();
+    let target = dir.join("app.ron");
+    let tmp = dir.join("app.ron.tmp");
+    let existing = std::fs::read_to_string(&target)
+        .ok()
+        .and_then(|text| ron::from_str::<std::collections::HashMap<String, String>>(&text).ok())
+        .unwrap_or_default();
+    let mut store = RonMapStorage(existing);
+    <ui::App as eframe::App>::save(app, &mut store);
+    if let Err(err) = std::fs::create_dir_all(&dir) {
+        log::warn!("android: failed to create data dir {}: {err}", dir.display());
+        return;
+    }
+    let write_res = (|| -> Result<(), Box<dyn std::error::Error>> {
+        let file = std::fs::File::create(&tmp)?;
+        let mut writer = std::io::BufWriter::new(file);
+        ron::Options::default().to_io_writer_pretty(&mut writer, &store.0, ron::ser::PrettyConfig::default())?;
+        writer.flush()?;
+        writer.into_inner()?.sync_all()?;
+        std::fs::rename(&tmp, &target)?;
+        Ok(())
+    })();
+    if let Err(err) = write_res {
+        log::warn!("android: failed to persist {}: {err}", target.display());
+        let _ = std::fs::remove_file(&tmp);
+    }
+}
+
+pub fn flush_state_sync() {
+    let Some(app) = APP_REF.get() else { return };
+    let mut guard = app.lock().unwrap_or_else(|e| e.into_inner());
+    persist_app_ron(&mut guard);
+}
 
 pub fn set_app_in_background(in_bg: bool) {
     IN_BACKGROUND.store(in_bg, Ordering::Release);
@@ -326,6 +382,7 @@ pub fn run(app: AndroidApp) {
                 cc.storage,
                 language,
             )));
+            let _ = APP_REF.set(Arc::clone(&app));
             spawn_bg_ticker(Arc::clone(&app), ctx);
             Ok(Box::new(AndroidAppHost { app }))
         }),

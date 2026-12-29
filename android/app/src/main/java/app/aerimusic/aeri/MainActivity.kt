@@ -155,7 +155,13 @@ class MainActivity : GameActivity() {
         runCatching { NativeBridge.nativeSetAppInBackground(false) }
     }
 
+    override fun onPause() {
+        runCatching { NativeBridge.nativeFlushState() }
+        super.onPause()
+    }
+
     override fun onStop() {
+        runCatching { NativeBridge.nativeFlushState() }
         runCatching { NativeBridge.nativeSetAppInBackground(true) }
         super.onStop()
     }

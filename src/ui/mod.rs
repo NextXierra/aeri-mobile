@@ -3211,6 +3211,21 @@ impl eframe::App for App {
         self.occluded = shown && ctx.input(|i| i.viewport().occluded == Some(true));
         self.window_hidden = self.in_tray || minimized || self.occluded;
         self.save_hidden(ctx, frame);
+        #[cfg(target_os = "android")]
+        {
+            let prev_id = egui::Id::unique("android-prev-settings-open");
+            let was_open = ctx.data_mut(|d| {
+                let was = d.get_temp::<bool>(prev_id).unwrap_or(false);
+                d.insert_temp(prev_id, self.settings_open);
+                was
+            });
+            if (was_open && !self.settings_open) || (self.settings_open && self.last_saved.elapsed() >= Duration::from_secs(1)) {
+                crate::android::persist_app_ron(self);
+                if let Some(storage) = frame.storage_mut() {
+                    eframe::App::save(self, storage);
+                }
+            }
+        }
         self.trim_hidden(ctx);
         comments::sweep_gifs();
         self.ask_lyrics(ctx);
@@ -3926,7 +3941,13 @@ impl eframe::App for App {
     /// window size (in the tray or minimized) that `save` puts back, rewriting the file
     /// every time with nothing changed. Closing still saves.
     fn auto_save_interval(&self) -> Duration {
-        if self.window_hidden { Duration::MAX } else { AUTO_SAVE }
+        if cfg!(target_os = "android") {
+            Duration::from_secs(2)
+        } else if self.window_hidden {
+            Duration::MAX
+        } else {
+            AUTO_SAVE
+        }
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {

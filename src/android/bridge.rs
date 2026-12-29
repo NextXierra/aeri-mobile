@@ -578,3 +578,14 @@ pub extern "system" fn Java_app_aerimusic_aeri_NativeBridge_nativeOpenNowPlaying
         Ok(())
     });
 }
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_aerimusic_aeri_NativeBridge_nativeFlushState<'caller>(
+    mut env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+) {
+    let _ = env.with_env(|_| -> jni::errors::Result<()> {
+        super::flush_state_sync();
+        Ok(())
+    });
+}

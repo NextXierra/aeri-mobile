@@ -517,7 +517,11 @@ fn classic_header(app: &mut App, ui: &mut Ui, header: Rect, heard: &crate::model
     hui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         ui.add_space(super::titlebar::right_gap(ui.ctx(), ui.max_rect(), 0.0));
         let menu_right = ui.cursor().right();
-        options_menu(app, ui, heard, lyrics_menu, false);
+        let mobile = super::mobile_portrait(ui.ctx());
+        options_menu(app, ui, heard, lyrics_menu, false, mobile.then_some(MobileExtras { no_lyrics, title_badge }));
+        if mobile {
+            return Rect::NOTHING;
+        }
         // Just the ⋯ menu until the pointer comes near it; then Lyrics, Up next and full
         // screen slide out to its left, and stay while one of them has keyboard focus.
         // Their full width and whether one has focus, from the last frame they showed.
@@ -572,7 +576,7 @@ fn notch_header(app: &mut App, ui: &mut Ui, heard: &crate::model::Track, lyrics_
     let slot = n.max_rect();
     // Its actions (like, download, share…) are for what's heard: a song version standing
     // in for the music video.
-    let open = options_menu(app, &mut n, heard, lyrics_menu, true);
+    let open = options_menu(app, &mut n, heard, lyrics_menu, true, None);
     // Around the ⋯ button and all of them, out or not, and a little below the notch.
     let near = Rect::from_min_max(pos2(slot.right() - NOTCH_BUTTON.x - GAP - full_w - 16.0, slot.top() - 3.0), pos2(slot.right() + 4.0, slot.bottom() + 24.0));
     let (full_w, focused) = if t > 0.0 {
@@ -1001,6 +1005,7 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
     }
     let corner_h = (content.height() * 0.24).clamp(96.0, 190.0);
     // Where the card goes: the cover's column when there is one, else the corner of everything.
+    let mobile_stacked = stacked_portrait && super::mobile_portrait(ui.ctx()) && !app.fullscreen;
     let mut card_at = content;
     let right = if fs_corner {
         // A small cover at the bottom left with the title beside it, the lyrics on the right.
@@ -1043,6 +1048,21 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
             let card = info_card_room(np, content);
             if np.info_card_top { content.with_min_y(card.bottom() + 16.0) } else { content.with_max_y(card.top() - 16.0) }
         } else { content }
+    } else if mobile_stacked {
+        let header_rect = Rect::from_min_size(content.min, vec2(content.width(), 60.0));
+        let px = (art_side(cs, col_alone, app.fullscreen, window_w) * ppp) as u32;
+        if art_vis > 0.001 {
+            let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(content));
+            cui.multiply_opacity(art_vis);
+            cover_column(app, &mut cui, col_alone.translate(vec2(0.0, -slide * (1.0 - art_vis))), track, no_lyrics, now, px, None);
+        }
+        if panel_vis > 0.001 {
+            let mut hui = ui.new_child(egui::UiBuilder::new().max_rect(header_rect));
+            hui.multiply_opacity(panel_vis);
+            mobile_panel_header(app, &mut hui, header_rect, track);
+        }
+        card_at = content;
+        Rect::from_min_max(pos2(content.left(), (header_rect.bottom() + 10.0).min(content.bottom())), content.max)
     } else if stacked_portrait {
         let (col_panel, side_panel, card_panel) = portrait_panel(look, content, app.fullscreen);
         let side_alone = art_side(cs, col_alone, app.fullscreen, window_w);
@@ -1079,7 +1099,7 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
     };
     // The theme's card for the song, in a corner of the cover's place (the cover then has no
     // title under it). It stays with the backdrop's cover too, so it's the one card through the transition.
-    let card_vis = if stacked_portrait { (2.0 * glide - 1.0).abs() } else if fs_corner { art_vis } else if corner { 0.0 } else if beside_cover || (bare && wide) || !lyrics_only { 1.0 } else { art_vis };
+    let card_vis = if mobile_stacked { art_vis } else if stacked_portrait { (2.0 * glide - 1.0).abs() } else if fs_corner { art_vis } else if corner { 0.0 } else if beside_cover || (bare && wide) || !lyrics_only { 1.0 } else { art_vis };
     if np.shows_info_card(app.fullscreen) && card_vis > 0.001 {
         let mut card = ui.new_child(egui::UiBuilder::new().max_rect(card_at));
         card.multiply_opacity(card_vis);
@@ -2921,11 +2941,49 @@ pub(super) fn sync_label(k: SyncKind) -> &'static str {
     }
 }
 
+#[derive(Clone, Copy)]
+struct MobileExtras {
+    no_lyrics: bool,
+    title_badge: bool,
+}
+
+/// Compact 1-row horizontal header (small cover + full-width title and artist) shown
+/// in mobile portrait Now Playing when a panel (Lyrics/Up next/Related/Comments) is open.
+fn mobile_panel_header(app: &mut App, ui: &mut Ui, r: Rect, track: &crate::model::Track) {
+    let look = app.look();
+    let side = 52.0;
+    let art = Rect::from_min_size(pos2(r.left(), r.center().y - side / 2.0), Vec2::splat(side));
+    let radius = 8.0;
+    if look.cover.shadow > 0.0 && !crate::covers::hidden() {
+        widgets::soft_shadow(ui, art, radius, look.cover.shadow_blur.min(18.0), look.cover.shadow.min(0.6));
+    }
+    let px = (side * ui.ctx().pixels_per_point()) as u32;
+    super::cover_fade::show(ui, "np", track, |ui, t| widgets::paint_song_cover_shown(ui, art, t, radius, px));
+    let cover = named(
+        ui.interact(art, ui.scope_id().with(("mobile-hdr-cover", &track.id)), Sense::click()),
+        if app.playing() { crate::tr!("ui-pause") } else { crate::tr!("ui-play") },
+    )
+    .on_hover_cursor(egui::CursorIcon::PointingHand);
+    if cover.clicked() {
+        app.actions.push(Action::TogglePlay);
+    }
+    let x = art.right() + 12.0;
+    let avail_w = (r.right() - x).max(40.0);
+    let pw = quality_badge_width(app, ui, track).map_or(0.0, |pw| pw + 6.0);
+    let pw = if avail_w > pw + 80.0 { pw } else { 0.0 };
+    let title = widgets::title_at(ui, pos2(x, r.center().y - 19.0), &track.title, track.explicit, theme::bold(16.0), Color32::WHITE, avail_w - pw);
+    if pw > 0.0 {
+        quality_badge_at(app, ui, pos2(title.right() + 6.0, title.center().y - 12.0), track, true);
+    }
+    let line = track.artist_line();
+    widgets::linked_text(ui, pos2(x, r.center().y + 3.0), &line, &track.artists, theme::regular(13.0), theme::text_dim(), avail_w, &mut app.actions);
+}
+
 /// Now playing's one options button, right of the chips: the song's actions, and with
 /// lyrics showing, the source picker, translation and romanization toggles, and this
 /// song's timing offset among them, so the header stays clean until you want them. A
 /// round button, or one that fits the window buttons' notch (`compact`). Whether it's open.
-fn options_menu(app: &mut App, ui: &mut Ui, track: &crate::model::Track, lyrics: bool, compact: bool) -> bool {
+fn options_menu(app: &mut App, ui: &mut Ui, track: &crate::model::Track, lyrics: bool, compact: bool, mobile_extras: Option<MobileExtras>) -> bool {
     let size = if compact { super::titlebar::NOTCH_BUTTON } else { vec2(34.0, 34.0) };
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let resp = named(resp, crate::tr!("ui-options")).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -2946,6 +3004,45 @@ fn options_menu(app: &mut App, ui: &mut Ui, track: &crate::model::Track, lyrics:
         widgets::menu_body(ui, 256.0);
         heard_action_icons(app, ui, track);
         menu_divider(ui);
+        if let Some(mx) = mobile_extras {
+            if !app.show_comments && app.np_tab == NpTab::Comments {
+                app.np_tab = NpTab::Art;
+            }
+            if mx.no_lyrics {
+                ui.add_enabled_ui(false, |ui| {
+                    widgets::menu_choice(ui, crate::tr!("settings-lyrics"), false);
+                });
+            } else if widgets::menu_choice(ui, crate::tr!("settings-lyrics"), app.np_tab == NpTab::Lyrics) {
+                app.toggle_lyrics();
+            }
+            let up_on = app.np_tab == NpTab::UpNext || (app.queue_open && app.queue_beside());
+            if widgets::menu_choice(ui, crate::tr!("ui-up-next"), up_on) {
+                app.toggle_queue();
+            }
+            if widgets::menu_choice(ui, crate::tr!("player-related"), app.np_tab == NpTab::Related) {
+                app.np_tab = if app.np_tab == NpTab::Related { NpTab::Art } else { NpTab::Related };
+            }
+            if app.show_comments && widgets::menu_choice(ui, crate::tr!("player-comments"), app.np_tab == NpTab::Comments) {
+                app.np_tab = if app.np_tab == NpTab::Comments { NpTab::Art } else { NpTab::Comments };
+            }
+            let (fs_icon, fs_label) = if app.fullscreen {
+                (icon::SHRINK, crate::tr!("player-exit-full-screen"))
+            } else {
+                (icon::EXPAND, crate::tr!("player-full-screen"))
+            };
+            if widgets::menu_action(ui, Some(fs_icon), fs_label) {
+                let fs = !app.fullscreen;
+                app.set_fullscreen(ui.ctx(), fs);
+            }
+            if (!app.quality_badge || !mx.title_badge)
+                && let Some(info) = app.stream_info_for(&track.id)
+                && let Some(label) = info.short()
+                && widgets::menu_action(ui, Some(icon::MUSIC), &label)
+            {
+                app.actions.push(Action::SongInfo(track.clone()));
+            }
+            menu_divider(ui);
+        }
         if lyrics {
             lyric_options(app, ui);
             menu_divider(ui);
