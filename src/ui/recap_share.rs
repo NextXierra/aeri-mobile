@@ -215,18 +215,24 @@ pub fn tick(app: &mut App, ctx: &egui::Context) {
 
 /// Draws the picture and takes it where it's going. On its own thread.
 fn make(e: &Export, dest: Dest, name: &str) -> Done {
+    #[cfg(target_os = "android")]
+    if dest == Dest::Pick {
+        let img = cards::render(e);
+        return match cards::png(&img) {
+            Ok(bytes) => match crate::filedialog::save_bytes(tr!("recap-save-as"), "PNG", &["png"], name, None, &bytes) {
+                Some(Ok(path)) => Done::Saved(path),
+                Some(Err(err)) => Done::Failed(err),
+                None => Done::Cancelled,
+            },
+            Err(err) => Done::Failed(err.to_string()),
+        };
+    }
     let picked = match dest {
         Dest::Clipboard | Dest::Pictures => None,
-        Dest::Pick => {
-            let mut dialog = rfd::FileDialog::new().set_title(tr!("recap-save-as")).add_filter("PNG", &["png"]).set_file_name(name);
-            if let Some(dir) = pictures_dir() {
-                dialog = dialog.set_directory(dir);
-            }
-            match crate::ui::picking(|| dialog.save_file()) {
-                Some(p) => Some(p),
-                None => return Done::Cancelled,
-            }
-        }
+        Dest::Pick => match crate::ui::picking(|| crate::filedialog::pick_save_target(tr!("recap-save-as"), "PNG", &["png"], name, pictures_dir().as_deref())) {
+            Some(p) => Some(p),
+            None => return Done::Cancelled,
+        },
     };
     let img = cards::render(e);
     if dest == Dest::Clipboard {
@@ -249,8 +255,15 @@ fn make(e: &Export, dest: Dest, name: &str) -> Done {
 
 /// Where Save PNG puts pictures: Pictures, else Downloads, else home.
 fn pictures_dir() -> Option<PathBuf> {
-    let dirs = directories::UserDirs::new()?;
-    dirs.picture_dir().or(dirs.download_dir()).map(Path::to_path_buf).or_else(|| Some(dirs.home_dir().to_path_buf()))
+    #[cfg(target_os = "android")]
+    {
+        Some(crate::data_dir().join("recap"))
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let dirs = directories::UserDirs::new()?;
+        dirs.picture_dir().or(dirs.download_dir()).map(Path::to_path_buf).or_else(|| Some(dirs.home_dir().to_path_buf()))
+    }
 }
 
 /// Saves to `name` in `dir`, or "name (2).png" and on if that's taken: saving again never

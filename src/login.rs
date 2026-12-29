@@ -10,10 +10,15 @@
 
 use std::path::PathBuf;
 
+#[cfg(not(target_os = "android"))]
 use tao::event::{Event, WindowEvent};
+#[cfg(not(target_os = "android"))]
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
+#[cfg(not(target_os = "android"))]
 use tao::platform::run_return::EventLoopExtRunReturn;
+#[cfg(not(target_os = "android"))]
 use tao::window::WindowBuilder;
+#[cfg(not(target_os = "android"))]
 use wry::{PageLoadEvent, WebContext, WebViewBuilder};
 
 /// Which sign-in.
@@ -26,6 +31,7 @@ pub enum Site {
 }
 
 impl Site {
+    #[cfg(not(target_os = "android"))]
     fn flag(self) -> &'static str {
         match self {
             Site::Google => FLAG,
@@ -33,6 +39,7 @@ impl Site {
         }
     }
 
+    #[cfg(not(target_os = "android"))]
     fn title(self) -> &'static str {
         match self {
             Site::Google => crate::tr!("login-youtube"),
@@ -79,7 +86,21 @@ const SAFARI_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWe
 pub const FLAG: &str = "--login";
 pub const SPOTIFY_FLAG: &str = "--login-spotify";
 
+/// Show the sign-in window in a child process (or native Android WebViewActivity); `done` is called exactly once.
+#[cfg(target_os = "android")]
+pub fn spawn(site: Site, _profile_dir: PathBuf, done: impl FnOnce(Outcome) + Send + 'static) {
+    crate::android::launch_login_webview(site.start(), site.home(), site.session_cookie(), move |status, payload| {
+        let outcome = match status {
+            0 if !payload.is_empty() => Outcome::Cookie(payload),
+            1 => Outcome::Cancelled,
+            _ => Outcome::Failed(if payload.is_empty() { "sign-in failed".to_owned() } else { payload }),
+        };
+        done(outcome);
+    });
+}
+
 /// Show the sign-in window in a child process; `done` is called exactly once.
+#[cfg(not(target_os = "android"))]
 pub fn spawn(site: Site, profile_dir: PathBuf, done: impl FnOnce(Outcome) + Send + 'static) {
     std::thread::Builder::new()
         .name("login".into())
@@ -124,6 +145,7 @@ pub fn spawn(site: Site, profile_dir: PathBuf, done: impl FnOnce(Outcome) + Send
 /// GTK and GStreamer say there why a page hangs or stays blank ("GStreamer element
 /// autoaudiosink not found", #625), which nothing else shows. Read on its own thread, so
 /// the window's outcome never waits for its helpers to let go of stderr.
+#[cfg_attr(target_os = "android", allow(dead_code))]
 pub fn log_stderr(window: &'static str, stderr: impl std::io::Read + Send + 'static) {
     let spawned = std::thread::Builder::new()
         .name("window-stderr".into())
@@ -136,6 +158,7 @@ pub fn log_stderr(window: &'static str, stderr: impl std::io::Read + Send + 'sta
 /// Reads stderr to its end, a line at a time and only its start, and hands on each
 /// diagnostic it knows, once. Anything else can quote the page's addresses, cookies or
 /// account, so it's only counted.
+#[cfg_attr(target_os = "android", allow(dead_code))]
 fn watch_stderr(stderr: impl std::io::Read, mut log: impl FnMut(&str)) {
     use std::io::{BufRead, Read};
     const LONGEST: u64 = 1024;
@@ -174,6 +197,7 @@ fn watch_stderr(stderr: impl std::io::Read, mut log: impl FnMut(&str)) {
 
 /// A stderr line we know, in words that can't carry anything from the page: names are
 /// only repeated when they're on these lists.
+#[cfg_attr(target_os = "android", allow(dead_code))]
 fn diagnostic(line: &str) -> Option<String> {
     const ELEMENTS: &[&str] = &[
         "autoaudiosink", "autovideosink", "pulsesink", "pipewiresink", "alsasink", "fakesink", "fakeaudiosink", "fakevideosink",
@@ -208,6 +232,7 @@ fn diagnostic(line: &str) -> Option<String> {
 /// For a webview window's process. WebKitGTK's DMA-BUF renderer draws nothing at all
 /// with NVIDIA's own driver on many cards, so the window stays blank: there it draws
 /// the older way. `WEBKIT_DISABLE_DMABUF_RENDERER=0` keeps it.
+#[cfg_attr(target_os = "android", allow(dead_code))]
 pub fn webkit_env(cmd: &mut std::process::Command) {
     const VAR: &str = "WEBKIT_DISABLE_DMABUF_RENDERER";
     if cfg!(target_os = "linux") && std::env::var_os(VAR).is_none() && std::path::Path::new("/proc/driver/nvidia/version").exists() {
@@ -216,6 +241,7 @@ pub fn webkit_env(cmd: &mut std::process::Command) {
 }
 
 /// Entry point of the child process: run the window and report on stdout.
+#[cfg(not(target_os = "android"))]
 pub fn child_main(site: Site, profile_dir: PathBuf) {
     match run(site, profile_dir) {
         Ok(Outcome::Cookie(c)) => println!("cookie {c}"),
@@ -228,6 +254,7 @@ pub fn child_main(site: Site, profile_dir: PathBuf) {
 /// Put the webview in its window. On Linux it goes in the GTK box tao made for it:
 /// wry's plain `build` only works with an X11 window that already exists, and these
 /// start hidden (and Wayland has no such window at all).
+#[cfg(not(target_os = "android"))]
 pub fn build_in<'a>(builder: WebViewBuilder<'a>, window: &'a tao::window::Window) -> wry::Result<wry::WebView> {
     #[cfg(target_os = "linux")]
     {
@@ -240,7 +267,7 @@ pub fn build_in<'a>(builder: WebViewBuilder<'a>, window: &'a tao::window::Window
 }
 
 /// The cookies the browser would send to `url`.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "android")))]
 fn cookies_for(webview: &wry::WebView, url: &str) -> wry::Result<Vec<wry::cookie::Cookie<'static>>> {
     webview.cookies_for_url(url)
 }
@@ -265,6 +292,7 @@ fn domain_matches(host: &str, domain: &str) -> bool {
 /// Delete the webview profile so the next sign-in starts fresh (on sign-out, and after
 /// signing in). The browser processes can hold its files for a moment after the
 /// window closes, so it tries again for a few seconds; blocks meanwhile.
+#[cfg_attr(target_os = "android", allow(dead_code))]
 pub fn forget(profile_dir: &std::path::Path) {
     for tries in 1..=10 {
         match std::fs::remove_dir_all(profile_dir) {
@@ -300,6 +328,7 @@ fn store_id(profile_dir: &std::path::Path) -> [u8; 16] {
 /// The sign-in process's menu bar: an Edit menu, so the standard editing shortcuts reach
 /// the page, and ⌘W to close the window. Kept alive by the caller for as long as it runs.
 #[cfg(target_os = "macos")]
+#[cfg(not(target_os = "android"))]
 fn edit_menu() -> Option<tray_icon::menu::Menu> {
     use tray_icon::menu::{Menu, PredefinedMenuItem as Item, Submenu};
     // macOS titles the first menu with the app's name, whatever it's given.
@@ -323,6 +352,7 @@ fn edit_menu() -> Option<tray_icon::menu::Menu> {
     Some(menu)
 }
 
+#[cfg(not(target_os = "android"))]
 fn run(site: Site, profile_dir: PathBuf) -> anyhow::Result<Outcome> {
     let mut event_loop = EventLoopBuilder::<()>::with_user_event().build();
 

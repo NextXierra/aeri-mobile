@@ -844,13 +844,15 @@ fn slices(c: &mut Canvas, size: Vec2, s: &Stats, pal: &Palette) {
     let pad = 64.0;
     let split = 640.0;
     let (n, unit) = amount(s);
+    let title_room = split - pad * 1.4;
     upper_text(c, pos2(pad, pad), Align2::LEFT_TOP, &period_title(s), 28.0, pal.dim);
     let number = crate::i18n::grouped(n);
     let big = c.fit(&number, st(440.0, W::Heavy, pal.ink).spaced(-14.0), split - pad - 30.0, 100.0);
     let top = 150.0;
     let height = big.size * 0.80;
     c.text(pos2(pad - big.size * 0.04, top + height / 2.0), Align2::LEFT_CENTER, &number, big);
-    let u = c.text(pos2(pad, top + height + 4.0), Align2::LEFT_TOP, &unit, st(96.0, W::Heavy, pal.accent));
+    let unit_style = c.fit(&unit, st(96.0, W::Heavy, pal.accent), title_room, 36.0).clip(title_room);
+    let u = c.text(pos2(pad, top + height + 4.0), Align2::LEFT_TOP, &unit, unit_style);
     if let Some(a) = s.top_artists.first() {
         let line = tr!("recap-card-led-by", artist = a.name.as_str());
         c.text(pos2(pad, u.bottom() + 18.0), Align2::LEFT_TOP, &line, st(42.0, W::Semibold, pal.ink).wrap(split - pad * 1.7, 3).leading(1.14));
@@ -942,7 +944,8 @@ fn cassette(c: &mut Canvas, size: Vec2, s: &Stats, pal: &Palette) {
     // The back flap: the artists are side B.
     let x = flap.left() + 44.0;
     let w = flap.width() - 80.0;
-    c.text(pos2(x - 3.0, top - 12.0), Align2::LEFT_BOTTOM, tr!("recap-card-side-b"), Style { line: Some(0.9), ..st(86.0, W::Heavy, pal.ink).spaced(-2.0) });
+    let side_b = c.fit(tr!("recap-card-side-b"), st(86.0, W::Heavy, pal.ink).spaced(-2.0), w, 36.0).clip(w);
+    c.text(pos2(x - 3.0, top - 12.0), Align2::LEFT_BOTTOM, tr!("recap-card-side-b"), Style { line: Some(0.9), ..side_b });
     let mut y = foot + 36.0;
     for a in &s.top_artists {
         let name = st(34.0, W::Bold, pal.ink).wrap(w, 2).leading(1.08);
@@ -1026,7 +1029,7 @@ fn lineup(c: &mut Canvas, size: Vec2, s: &Stats, pal: &Palette) {
     }
     c.line(pos2(pad, size.y - 122.0), pos2(size.x - pad, size.y - 122.0), 3.0, pal.ink);
     let line = story_total(s);
-    c.text(pos2(pad, size.y - 60.0), Align2::LEFT_BOTTOM, &line, st(30.0, W::Semibold, pal.ink));
+    c.text(pos2(pad, size.y - 60.0), Align2::LEFT_BOTTOM, &line, st(30.0, W::Semibold, pal.ink).clip(size.x - pad * 2.0 - 160.0));
     c.wordmark(pos2(size.x - pad, size.y - 60.0), Align2::RIGHT_BOTTOM, 30.0, pal);
 }
 
@@ -1100,9 +1103,11 @@ fn cover_map(c: &mut Canvas, size: Vec2, s: &Stats, pal: &Palette) {
     let height = big.size * 0.80;
     let top = label.top() + pad - 14.0;
     let r = c.text(pos2(pad - big.size * 0.04, top + height / 2.0), Align2::LEFT_CENTER, &number, big);
-    if r.right() + 200.0 < label.right() - pad {
+    let unit_room = label.right() - pad - (r.right() + 20.0);
+    if unit_room > 180.0 {
         // Beside it, on the number's own line.
-        c.text(pos2(r.right() + 20.0, top + height + 4.0), Align2::LEFT_BOTTOM, &unit, st(72.0, W::Heavy, pal.accent));
+        let us = c.fit(&unit, st(72.0, W::Heavy, pal.accent), unit_room, 32.0).clip(unit_room);
+        c.text(pos2(r.right() + 20.0, top + height + 4.0), Align2::LEFT_BOTTOM, &unit, us);
     }
     upper_text(c, pos2(label.right() - pad, label.top() + pad), Align2::RIGHT_TOP, &period_title(s), 26.0, pal.dim);
     let style = st(40.0, W::Semibold, pal.ink).wrap(label.width() - pad * 2.0, 2).leading(1.16);
@@ -1156,14 +1161,19 @@ fn record(c: &mut Canvas, size: Vec2, s: &Stats, pal: &Palette) {
     }
 
     let foot = size.y - 64.0;
+    let right = size.x - pad;
     let (n, unit) = amount(s);
     let title = format!("{} {unit}", crate::i18n::grouped(n));
-    let t = c.text(pos2(pad - 4.0, foot + 12.0), Align2::LEFT_BOTTOM, &title, st(128.0, W::Heavy, pal.ink).spaced(-3.0));
+    let title_room = (right - pad) * 0.56;
+    let title_st = c.fit(&title, st(128.0, W::Heavy, pal.ink).spaced(-3.0), title_room, 48.0).clip(title_room);
+    let t = c.text(pos2(pad - 4.0, foot + 12.0), Align2::LEFT_BOTTOM, &title, title_st);
     upper_text(c, pos2(pad, t.top() + 4.0), Align2::LEFT_BOTTOM, &period_title(s), 28.0, pal.accent);
-    let right = size.x - pad;
-    c.text(pos2(right, t.top() + 4.0), Align2::RIGHT_BOTTOM, tr!("recap-card-record"), st(28.0, W::Medium, pal.dim).clip(right - pad - 420.0));
+    let right_room = (right - t.right() - 24.0).max(200.0);
+    c.text(pos2(right, t.top() + 4.0), Align2::RIGHT_BOTTOM, tr!("recap-card-record"), st(28.0, W::Medium, pal.dim).clip((right - pad - 420.0).max(160.0)));
     if let Some(h) = s.peak_hour() {
-        c.text(pos2(right, t.top() + 24.0), Align2::RIGHT_TOP, &tr!("recap-card-loudest", hour = hour(h)), st(42.0, W::Bold, pal.ink));
+        let loud = tr!("recap-card-loudest", hour = hour(h));
+        let ls = c.fit(&loud, st(42.0, W::Bold, pal.ink), right_room, 24.0).clip(right_room);
+        c.text(pos2(right, t.top() + 24.0), Align2::RIGHT_TOP, &loud, ls);
     }
     c.wordmark(pos2(right, foot), Align2::RIGHT_BOTTOM, 28.0, pal);
 }

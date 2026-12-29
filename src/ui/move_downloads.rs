@@ -134,7 +134,7 @@ impl App {
                     ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 38.0), row, |ui| {
                         widgets::loader(ui);
                         ui.add_space(10.0);
-                        ui.label(widgets::ui_text(crate::tr!("dialog-move-downloads-moving"), theme::regular(14.0), theme::text_dim()));
+                        ui.add(egui::Label::new(widgets::ui_text(crate::tr!("dialog-move-downloads-moving"), theme::regular(14.0), theme::text_dim())).wrap());
                     });
                     return (false, false);
                 }

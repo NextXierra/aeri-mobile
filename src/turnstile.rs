@@ -9,12 +9,18 @@
 //! because tao and winit can't share a process.
 
 use std::path::PathBuf;
+#[cfg(not(target_os = "android"))]
 use std::time::{Duration, Instant};
 
+#[cfg(not(target_os = "android"))]
 use tao::event::{Event, StartCause, WindowEvent};
+#[cfg(not(target_os = "android"))]
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
+#[cfg(not(target_os = "android"))]
 use tao::platform::run_return::EventLoopExtRunReturn;
+#[cfg(not(target_os = "android"))]
 use tao::window::WindowBuilder;
+#[cfg(not(target_os = "android"))]
 use wry::{PageLoadEvent, WebContext, WebViewBuilder};
 
 pub const FLAG: &str = "--turnstile";
@@ -22,20 +28,25 @@ const CHALLENGE: &str = "https://lyrics.api.dacubeking.com/challenge";
 /// The widget says when it needs an interaction; this is only a fallback in case that
 /// never arrives. Counted from the page having loaded, since a cold WebView2 start can
 /// take longer than an invisible pass does.
+#[cfg(not(target_os = "android"))]
 const SHOW_AFTER: Duration = Duration::from_secs(15);
 /// Give Turnstile's own automatic retry time to finish after a retryable error.
+#[cfg(not(target_os = "android"))]
 const RETRY_WAIT: Duration = Duration::from_secs(20);
 /// Give up if nothing happens (e.g. the user ignores a shown challenge).
+#[cfg(not(target_os = "android"))]
 const GIVE_UP_AFTER: Duration = Duration::from_secs(120);
 /// The size the window is created and shown with (and centered with). It must not
 /// change later: show() resizing it would keep the frame's top-left
 /// fixed on macOS and knock the window off-center.
+#[cfg(not(target_os = "android"))]
 const WINDOW_SIZE: tao::dpi::LogicalSize<f64> = tao::dpi::LogicalSize::new(360.0, 160.0);
 
 /// The challenge page posts to `window.parent`; at top level that is the page itself,
 /// so forward those messages to the native side. The page doesn't say when the widget
 /// wants an interaction, so give the widget a before-interactive callback too; it reads
 /// it when it renders on DOMContentLoaded, and this listener runs first.
+#[cfg_attr(target_os = "android", allow(dead_code))]
 const BRIDGE: &str = r#"
 window.addEventListener('message', function (e) {
   if (e.data && typeof e.data.type === 'string' && e.data.type.indexOf('turnstile-') === 0) {
@@ -54,7 +65,23 @@ document.addEventListener('DOMContentLoaded', function () {
 });
 "#;
 
+/// Run the challenge in a child process (or native Android WebViewActivity); returns the Turnstile token.
+#[cfg(target_os = "android")]
+pub fn obtain(_profile_dir: PathBuf) -> anyhow::Result<String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    crate::android::launch_turnstile_webview(CHALLENGE, move |status, payload| {
+        let _ = tx.send((status, payload));
+    });
+    match rx.recv_timeout(std::time::Duration::from_secs(150)) {
+        Ok((0, token)) if !token.is_empty() => Ok(token),
+        Ok((1, _)) => anyhow::bail!("lyrics verification cancelled"),
+        Ok((_, err)) => anyhow::bail!("lyrics verification failed: {err}"),
+        Err(_) => anyhow::bail!("lyrics verification timed out"),
+    }
+}
+
 /// Run the challenge in a child process; returns the Turnstile token.
+#[cfg(not(target_os = "android"))]
 pub fn obtain(profile_dir: PathBuf) -> anyhow::Result<String> {
     let exe = std::env::current_exe()?;
     let mut cmd = std::process::Command::new(exe);
@@ -88,6 +115,7 @@ pub fn obtain(profile_dir: PathBuf) -> anyhow::Result<String> {
 }
 
 /// Entry point of the child process.
+#[cfg(not(target_os = "android"))]
 pub fn child_main(profile_dir: PathBuf) {
     match run(profile_dir) {
         Ok(token) => println!("token {token}"),
@@ -95,12 +123,14 @@ pub fn child_main(profile_dir: PathBuf) {
     }
 }
 
+#[cfg_attr(target_os = "android", allow(dead_code))]
 fn retryable_error(error: &serde_json::Value) -> bool {
     let code = error.as_u64().or_else(|| error.as_str()?.parse().ok());
     // Turnstile documents these timeouts, iframe errors, and generic failures as retryable.
     matches!(code, Some(110600 | 110620 | 200500 | 300000..=300999 | 600000..=600999))
 }
 
+#[cfg(not(target_os = "android"))]
 fn run(profile_dir: PathBuf) -> anyhow::Result<String> {
     let mut event_loop = EventLoopBuilder::<String>::with_user_event().build();
     // macOS: no Dock icon for a window that's usually never shown, and no taking over
@@ -242,6 +272,7 @@ fn run(profile_dir: PathBuf) -> anyhow::Result<String> {
 /// and floating but must not take the keyboard. Showing alone would on Windows (and with
 /// some X11 window managers), so it's shown unfocusable, then made focusable again so a
 /// click on it works as usual.
+#[cfg(not(target_os = "android"))]
 fn show(window: &tao::window::Window) {
     if !window.is_visible() {
         window.set_focusable(false);

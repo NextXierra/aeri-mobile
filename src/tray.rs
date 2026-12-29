@@ -47,6 +47,7 @@ pub fn double_click_time() -> std::time::Duration {
 /// How wide the icon is made, in px: what the taskbar shows (16 at 100%, 24 at 150%), so Windows
 /// doesn't shrink a larger one and blur it.
 #[cfg(windows)]
+#[cfg_attr(target_os = "android", allow(dead_code))]
 fn icon_size() -> u32 {
     use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetDpiForWindow, GetSystemMetricsForDpi};
     use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, SM_CXSMICON};
@@ -79,6 +80,7 @@ impl std::fmt::Display for Unsupported {
 impl std::error::Error for Unsupported {}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(target_os = "android", allow(dead_code))]
 struct Now {
     /// "Title — Artist", or None when nothing's playing.
     song: Option<String>,
@@ -86,7 +88,7 @@ struct Now {
 }
 
 pub struct Tray {
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(any(windows, target_os = "macos"))]
     icon: Icon,
     /// Changes for the icon's thread to make. Dropped, the thread takes the icon away.
     #[cfg(target_os = "linux")]
@@ -109,10 +111,15 @@ impl Tray {
     /// `Unsupported`.
     #[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
     pub fn new(icon: &crate::appicon::Variant, wait: bool, wake: impl Fn() + Send + Sync + Clone + 'static, turn: impl Fn(f32) + Send + Sync + 'static) -> anyhow::Result<Self> {
+        #[cfg(target_os = "android")]
+        return Err(Unsupported("no system tray on Android".to_owned()).into());
+        #[cfg(not(target_os = "android"))]
         let size = icon_size();
+        #[cfg(not(target_os = "android"))]
         let png = icon.rgba(size).ok_or_else(|| anyhow::anyhow!("icon doesn't decode"))?;
+        #[cfg(not(target_os = "android"))]
         log::debug!("tray icon: {} at {size} px", icon.id);
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(any(windows, target_os = "macos"))]
         return Ok(Self { icon: build(png, wake)?, shown: false, now: Now::default() });
         #[cfg(target_os = "linux")]
         {
@@ -152,7 +159,9 @@ impl Tray {
     /// Whether there's an icon to bring the window back with. On Linux there isn't while
     /// the desktop has no tray (not started yet, turned off or restarting).
     pub fn visible(&self) -> bool {
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(target_os = "android")]
+        return false;
+        #[cfg(any(windows, target_os = "macos"))]
         return true;
         #[cfg(target_os = "linux")]
         self.online.load(Ordering::Relaxed)
@@ -164,7 +173,7 @@ impl Tray {
             return;
         }
         self.shown = shown;
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(any(windows, target_os = "macos"))]
         self.icon.set_shown(shown);
         #[cfg(target_os = "linux")]
         let _ = self.changes.send(Box::new(move |t| t.shown = shown));
@@ -178,7 +187,7 @@ impl Tray {
             return;
         }
         self.now = now.clone();
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(any(windows, target_os = "macos"))]
         self.icon.set_now(&now);
         #[cfg(target_os = "linux")]
         let _ = self.changes.send(Box::new(move |t| t.set_now(now)));
@@ -319,6 +328,7 @@ fn tray_image(image: image::RgbaImage, now: &Now) -> image::RgbaImage {
     }
 }
 
+#[cfg_attr(target_os = "android", allow(dead_code))]
 fn push(cmd: Cmd, wake: &impl Fn()) {
     INTERACTING.store(true, Ordering::Relaxed);
     PENDING.lock().unwrap().push(cmd);
@@ -326,6 +336,7 @@ fn push(cmd: Cmd, wake: &impl Fn()) {
 }
 
 #[cfg(not(target_os = "linux"))]
+#[cfg_attr(target_os = "android", allow(dead_code))]
 fn interact(wake: &impl Fn()) {
     INTERACTING.store(true, Ordering::Relaxed);
     wake();
@@ -346,7 +357,7 @@ pub fn finish_interaction() {
     INTERACTING.store(false, Ordering::Relaxed);
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(any(windows, target_os = "macos"))]
 mod desktop {
     use std::sync::Once;
 
@@ -442,7 +453,7 @@ mod desktop {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(any(windows, target_os = "macos"))]
 use desktop::{Icon, build};
 
 #[cfg(target_os = "linux")]

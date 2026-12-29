@@ -90,6 +90,25 @@ fn run(rx: &Receiver<Keep>, grace: Duration, mut apply: impl FnMut(Keep)) {
     }
 }
 
+#[cfg(target_os = "android")]
+mod os {
+    use super::Keep;
+
+    #[derive(Default)]
+    pub struct Hold;
+
+    impl Hold {
+        pub fn set(&mut self, keep: Keep) {
+            let mode = match keep {
+                Keep::Nothing => 0,
+                Keep::System => 1,
+                Keep::Display => 2,
+            };
+            crate::android::set_awake(mode);
+        }
+    }
+}
+
 #[cfg(windows)]
 mod os {
     use super::Keep;
@@ -352,7 +371,7 @@ mod os {
     }
 }
 
-#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux", target_os = "android")))]
 mod os {
     use super::Keep;
 

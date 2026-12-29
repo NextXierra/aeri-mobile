@@ -143,8 +143,11 @@ impl App {
     pub(super) fn pick_settings_export(&self, ctx: &egui::Context) {
         let (slot, ctx) = (self.settings_file.clone(), ctx.clone());
         std::thread::spawn(move || {
-            let dialog = rfd::FileDialog::new().set_title(crate::tr!("settings-export-settings-title")).set_file_name("Aeri settings.json").add_filter("JSON", &["json"]);
-            if let Some(path) = super::picking(|| dialog.save_file()) {
+            #[cfg(not(target_os = "android"))]
+            let picked = super::picking(|| crate::filedialog::pick_save_target(crate::tr!("settings-export-settings-title"), "JSON", &["json"], "Aeri settings.json", None));
+            #[cfg(target_os = "android")]
+            let picked = Some(std::path::PathBuf::from("android-saf://Aeri settings.json"));
+            if let Some(path) = picked {
                 *slot.lock().unwrap() = Some(Picked::Export(path));
                 ctx.request_repaint();
             }
@@ -155,8 +158,7 @@ impl App {
     pub(super) fn pick_settings_import(&self, ctx: &egui::Context) {
         let (slot, ctx) = (self.settings_file.clone(), ctx.clone());
         std::thread::spawn(move || {
-            let dialog = rfd::FileDialog::new().set_title(crate::tr!("settings-import-settings-title")).add_filter("JSON", &["json"]);
-            if let Some(path) = super::picking(|| dialog.pick_file()) {
+            if let Some(path) = super::picking(|| crate::filedialog::pick_file(crate::tr!("settings-import-settings-title"), "JSON", &["json"], None)) {
                 *slot.lock().unwrap() = Some(Picked::Import(read(&path)));
                 ctx.request_repaint();
             }
@@ -174,6 +176,22 @@ impl App {
                 // What's on screen now, not what was last saved.
                 eframe::App::save(self, storage);
                 let text = export(|k| storage.get_string(k));
+                #[cfg(target_os = "android")]
+                {
+                    let _ = path;
+                    std::thread::spawn(move || {
+                        let _ = crate::filedialog::save_bytes(
+                            crate::tr!("settings-export-settings-title"),
+                            "JSON",
+                            &["json"],
+                            "Aeri settings.json",
+                            None,
+                            text.as_bytes(),
+                        );
+                    });
+                    return;
+                }
+                #[cfg(not(target_os = "android"))]
                 match std::fs::write(&path, text) {
                     Ok(()) => self.toast(crate::tr!("status-settings-exported")),
                     Err(e) => {

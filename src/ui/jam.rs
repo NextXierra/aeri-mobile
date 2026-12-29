@@ -758,8 +758,13 @@ const CAP_CHIPS_W: f32 = 300.0;
 fn guest_waiting_row(app: &mut App, ui: &mut Ui) {
     let unlimited = crate::tr!("jam-guest-waiting-unlimited");
     setting_row_wide(ui, crate::tr!("jam-guest-waiting"), Some(crate::tr!("jam-guest-waiting-desc")), CAP_CHIPS_W, |ui| {
-        // Right to left: the row reads 5, 10, 20, Unlimited.
-        for cap in [GuestCap::UNLIMITED, GuestCap::songs(20), GuestCap::songs(10), GuestCap::songs(5)] {
+        // Desktop right-to-left and stacked mobile left-to-right both read 5, 10, 20, Unlimited.
+        let caps = if ui.layout().main_dir() == egui::Direction::RightToLeft {
+            [GuestCap::UNLIMITED, GuestCap::songs(20), GuestCap::songs(10), GuestCap::songs(5)]
+        } else {
+            [GuestCap::songs(5), GuestCap::songs(10), GuestCap::songs(20), GuestCap::UNLIMITED]
+        };
+        for cap in caps {
             let label = cap.limit().map_or_else(|| unlimited.to_owned(), |n| n.to_string());
             if super::widgets::chip(ui, &label, app.jam.guest_waiting == cap).clicked() {
                 app.jam.guest_waiting = cap;
@@ -770,7 +775,8 @@ fn guest_waiting_row(app: &mut App, ui: &mut Ui) {
 
 /// Host, above the queue: how it's kept in order, and Shuffle once.
 pub fn order_row(app: &mut App, ui: &mut Ui, pad: f32) {
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
         ui.add_space(pad);
         let modes = [
             (Order::Added, crate::tr!("jam-order-added"), crate::tr!("jam-order-added-desc")),
@@ -1071,7 +1077,7 @@ fn lobby(app: &mut App, ui: &mut Ui) {
     settings_card(ui, |ui| {
         let hint = app.account_name.clone().unwrap_or_else(|| crate::tr!("jam-guest").to_owned());
         setting_row(ui, crate::tr!("jam-name"), Some(crate::tr!("jam-name-desc")), |ui| {
-            let (rect, _) = ui.allocate_exact_size(vec2(200.0, 36.0), Sense::hover());
+            let (rect, _) = ui.allocate_exact_size(vec2(200.0_f32.min(ui.available_width().max(100.0)), 36.0), Sense::hover());
             ui.painter().rect_filled(rect, theme::corner(10.0), theme::glass(0.08));
             let inner = rect.shrink2(vec2(12.0, 4.0));
             ui.put(
@@ -1154,12 +1160,12 @@ fn room(app: &mut App, ui: &mut Ui) {
             });
         }
         ui.add_space(10.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
             if pill(ui, crate::tr!("ui-copy-link"), Some(icon::LINK), true).clicked() {
                 app.share_pending = Some(crate::jam::share_link(&code));
                 app.toast(crate::tr!("status-link-copied"));
             }
-            ui.add_space(8.0);
             if pill(ui, crate::tr!("jam-copy-code"), Some(icon::COPY), false).clicked() {
                 app.share_pending = Some(code.clone());
                 app.toast(crate::tr!("jam-code-copied"));
@@ -1227,11 +1233,16 @@ fn room(app: &mut App, ui: &mut Ui) {
             let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
             let is_host = m.id == app.jam.host;
             icon_at(ui, pos2(rect.left() + 12.0, rect.center().y), if is_host { icon::CROWN } else { icon::HEADPHONES }, 17.0, if is_host { app.accent } else { theme::text_dim() });
+            let right = if is_host {
+                let tag = ui.painter().text(pos2(rect.right() - 4.0, rect.center().y), Align2::RIGHT_CENTER, crate::tr!("jam-host"), theme::regular(12.5), theme::text_dim());
+                tag.left() - 8.0
+            } else {
+                rect.right() - 4.0
+            };
             let you = if m.id == app.jam.you { " (you)" } else { "" };
-            ui.painter().text(pos2(rect.left() + 34.0, rect.center().y), Align2::LEFT_CENTER, format!("{}{you}", m.name), theme::semibold(14.5), theme::text());
-            if is_host {
-                ui.painter().text(pos2(rect.right() - 4.0, rect.center().y), Align2::RIGHT_CENTER, crate::tr!("jam-host"), theme::regular(12.5), theme::text_dim());
-            }
+            let name = format!("{}{you}", m.name);
+            let max_w = (right - (rect.left() + 34.0)).max(40.0);
+            super::widgets::text_at(ui, pos2(rect.left() + 34.0, rect.center().y - 9.0), &name, theme::semibold(14.5), theme::text(), max_w);
         }
         ui.add_space(6.0);
     });

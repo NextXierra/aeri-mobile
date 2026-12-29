@@ -23,19 +23,33 @@ impl Format {
         };
         let name = crate::downloads::safe_name(title, 100);
         let name = if name.is_empty() { crate::tr!("transfer-playlist") } else { &name };
-        let path = crate::ui::picking(|| rfd::FileDialog::new()
-            .set_title(crate::tr!("dialog-export-playlist"))
-            .add_filter(label, &[extension])
-            .set_file_name(format!("{name}.{extension}"))
-            .save_file());
-        if let Some(path) = &path {
-            // Validate the name from the picker so its overwrite confirmation stays valid.
-            anyhow::ensure!(
-                path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| ext.eq_ignore_ascii_case(extension)),
-                crate::tr!("dialog-export-extension", extension = extension)
-            );
+        #[cfg(target_os = "android")]
+        {
+            let _ = label;
+            let dir = crate::data_dir().join("exports");
+            let _ = std::fs::create_dir_all(&dir);
+            return Ok(Some(dir.join(format!("{name}.{extension}"))));
         }
-        Ok(path)
+        #[cfg(not(target_os = "android"))]
+        {
+            let path = crate::ui::picking(|| {
+                crate::filedialog::pick_save_target(
+                    crate::tr!("dialog-export-playlist"),
+                    label,
+                    &[extension],
+                    &format!("{name}.{extension}"),
+                    None,
+                )
+            });
+            if let Some(path) = &path {
+                // Validate the name from the picker so its overwrite confirmation stays valid.
+                anyhow::ensure!(
+                    path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| ext.eq_ignore_ascii_case(extension)),
+                    crate::tr!("dialog-export-extension", extension = extension)
+                );
+            }
+            Ok(path)
+        }
     }
 
     pub(crate) fn save(self, path: &Path, playlist: &Collection) -> anyhow::Result<()> {
@@ -50,6 +64,21 @@ impl Format {
             out.flush()?;
             drop(out);
             std::fs::rename(&temp, path)?;
+            #[cfg(target_os = "android")]
+            {
+                let (label, ext) = match self {
+                    Self::Csv => ("CSV", "csv"),
+                    Self::Json => ("JSON", "json"),
+                };
+                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("playlist");
+                let bytes = std::fs::read(path)?;
+                let _ = std::fs::remove_file(path);
+                match crate::filedialog::save_bytes(crate::tr!("dialog-export-playlist"), label, &[ext], name, None, &bytes) {
+                    Some(Ok(_)) => {}
+                    Some(Err(e)) => anyhow::bail!("{e}"),
+                    None => {}
+                }
+            }
             Ok(())
         })();
         if result.is_err() {

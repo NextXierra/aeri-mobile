@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
-use souvlaki::MediaControlEvent;
+use crate::media::MediaControlEvent;
 
 use crate::audio::{AudioCmd, AudioEvent};
 use crate::backend::{LinkTo, LinkUse, PlaylistChange, Req, Resp, SearchSection};
@@ -118,6 +118,21 @@ impl App {
                         m.resend_repeat();
                     }
                 }
+                #[cfg(target_os = "android")]
+                MediaControlEvent::ToggleLike => {
+                    if let Some(action) = self.heard_like_action(!self.heard_liked()) {
+                        self.apply(action);
+                    }
+                }
+                #[cfg(target_os = "android")]
+                MediaControlEvent::ToggleShuffle => {
+                    self.toggle_shuffle();
+                    if let Some(m) = &mut self.media {
+                        m.resend_shuffle();
+                    }
+                }
+                #[cfg(target_os = "android")]
+                MediaControlEvent::Duck(_) => {}
                 // Seeks go the way the seek bar's do: to the host in a jam, to the start
                 // point of a song not loaded yet, and none without a length to keep them in.
                 ev => {

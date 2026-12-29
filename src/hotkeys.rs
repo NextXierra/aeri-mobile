@@ -7,10 +7,101 @@
 use std::fs;
 use std::path::Path;
 
+#[cfg(not(target_os = "android"))]
 use crossbeam_channel::{Receiver, unbounded};
-use global_hotkey::hotkey::{Code, HotKey, Modifiers};
+#[cfg(not(target_os = "android"))]
+pub use global_hotkey::hotkey::{Code, HotKey, Modifiers};
+#[cfg(not(target_os = "android"))]
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use serde::{Deserialize, Serialize};
+
+#[cfg(target_os = "android")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Modifiers(u8);
+
+#[cfg(target_os = "android")]
+#[allow(dead_code)]
+impl Modifiers {
+    pub const CONTROL: Self = Self(1);
+    pub const ALT: Self = Self(2);
+    pub const SHIFT: Self = Self(4);
+    pub const META: Self = Self(8);
+    pub fn empty() -> Self { Self(0) }
+    pub fn set(&mut self, other: Self, on: bool) { if on { self.0 |= other.0; } else { self.0 &= !other.0; } }
+    pub fn contains(self, other: Self) -> bool { (self.0 & other.0) == other.0 }
+    pub fn intersects(self, other: Self) -> bool { (self.0 & other.0) != 0 }
+}
+
+#[cfg(target_os = "android")]
+impl std::ops::BitOr for Modifiers {
+    type Output = Self;
+    fn bitor(self, rhs: Self) -> Self { Self(self.0 | rhs.0) }
+}
+
+#[cfg(target_os = "android")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Code {
+    KeyA, KeyB, KeyC, KeyD, KeyE, KeyF, KeyG, KeyH, KeyI, KeyJ, KeyK, KeyL, KeyM,
+    KeyN, KeyO, KeyP, KeyQ, KeyR, KeyS, KeyT, KeyU, KeyV, KeyW, KeyX, KeyY, KeyZ,
+    Digit0, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9,
+    F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12,
+    F13, F14, F15, F16, F17, F18, F19, F20, F21, F22, F23, F24,
+    ArrowUp, ArrowDown, ArrowLeft, ArrowRight,
+    Space, Enter, Tab, Backspace, Delete, Insert, Home, End, PageUp, PageDown,
+    Minus, Equal, Comma, Period, Semicolon, Slash, Backslash, BracketLeft, BracketRight, Backquote, Quote,
+}
+
+#[cfg(target_os = "android")]
+impl std::fmt::Display for Code {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+
+#[cfg(target_os = "android")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct HotKey {
+    pub mods: Modifiers,
+    pub key: Code,
+}
+
+#[cfg(target_os = "android")]
+#[allow(dead_code)]
+impl HotKey {
+    pub fn new(mods: Option<Modifiers>, key: Code) -> Self {
+        Self { mods: mods.unwrap_or_else(Modifiers::empty), key }
+    }
+    pub fn matches(&self, mods: Modifiers, key: Code) -> bool {
+        self.mods == mods && self.key == key
+    }
+    pub fn id(&self) -> (Modifiers, Code) {
+        (self.mods, self.key)
+    }
+    pub fn into_string(self) -> String {
+        self.to_string()
+    }
+}
+
+#[cfg(target_os = "android")]
+impl std::fmt::Display for HotKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut parts = Vec::new();
+        if self.mods.contains(Modifiers::CONTROL) { parts.push("control".to_owned()); }
+        if self.mods.contains(Modifiers::ALT) { parts.push("alt".to_owned()); }
+        if self.mods.contains(Modifiers::SHIFT) { parts.push("shift".to_owned()); }
+        if self.mods.contains(Modifiers::META) { parts.push("super".to_owned()); }
+        parts.push(self.key.to_string());
+        f.write_str(&parts.join("+"))
+    }
+}
+
+#[cfg(target_os = "android")]
+impl std::str::FromStr for HotKey {
+    type Err = &'static str;
+    fn from_str(_s: &str) -> Result<Self, Self::Err> {
+        Err("global hotkeys unavailable on Android")
+    }
+}
 
 const FILE: &str = "hotkeys.json";
 
@@ -280,6 +371,21 @@ pub mod layout {
     }
 }
 
+#[cfg(target_os = "android")]
+pub struct GlobalHotkeys;
+
+#[cfg(target_os = "android")]
+impl GlobalHotkeys {
+    pub fn new(_wake: impl Fn() + Send + Sync + 'static) -> Result<Self, String> {
+        Err("global hotkeys are not available on Android".to_owned())
+    }
+    pub fn register(&mut self, _bindings: &Bindings, _away: bool) {}
+    pub fn unregister_all(&mut self) {}
+    pub fn failed(&self, _cmd: Cmd) -> bool { false }
+    pub fn pressed(&self) -> Vec<Cmd> { Vec::new() }
+}
+
+#[cfg(not(target_os = "android"))]
 pub struct GlobalHotkeys {
     manager: GlobalHotKeyManager,
     events: Receiver<GlobalHotKeyEvent>,
@@ -287,6 +393,7 @@ pub struct GlobalHotkeys {
     failed: Vec<Cmd>,
 }
 
+#[cfg(not(target_os = "android"))]
 impl GlobalHotkeys {
     /// `wake` runs on every press: egui draws no frames on its own while the window is
     /// minimized or hidden, so nothing would read the press until it was shown again.
@@ -350,6 +457,7 @@ impl GlobalHotkeys {
 
 /// Whether `cmd` is to be registered: not when it's unset or switched off, nor while
 /// `away`, apart from Show or hide the window.
+#[cfg_attr(target_os = "android", allow(dead_code))]
 fn wanted(bindings: &Bindings, cmd: Cmd, away: bool) -> bool {
     let set = !bindings.get(cmd).is_empty() && bindings.enabled && bindings.is_on(cmd);
     set && (!away || cmd == Cmd::ToggleWindow)

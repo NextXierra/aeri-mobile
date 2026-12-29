@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use crossbeam_channel::{Receiver, Sender};
 
-/// Windows' toasts and the freedesktop notifications Linux desktops show. Not macOS yet.
+/// Windows' toasts and freedesktop notifications on Linux. Not macOS yet; Android uses MediaStyle.
 pub const SUPPORTED: bool = cfg!(any(windows, target_os = "linux"));
 
 /// Notifications can show: on Windows, only for a copy with a Start menu entry (looked

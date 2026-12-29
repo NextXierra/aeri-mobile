@@ -473,6 +473,25 @@ impl<T: 'static> EventLoop<T> {
                     },
                 }
             },
+            InputEvent::TextEvent(state) => {
+                let text = state.text.clone();
+                if !text.is_empty() {
+                    let window_id = window::WindowId(WindowId);
+                    callback(
+                        event::Event::WindowEvent {
+                            window_id,
+                            event: event::WindowEvent::Ime(event::Ime::Commit(text)),
+                        },
+                        self.window_target(),
+                    );
+                    // Everything typed has been handed over; start the IME from empty again.
+                    android_app.set_text_input_state(android_activity::input::TextInputState {
+                        text: String::new(),
+                        selection: android_activity::input::TextSpan { start: 0, end: 0 },
+                        compose_region: None,
+                    });
+                }
+            },
             _ => {
                 warn!("Unknown android_activity input event {event:?}")
             },

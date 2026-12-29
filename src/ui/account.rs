@@ -11,7 +11,7 @@ impl App {
     pub(super) fn pick_uploads(&self, ctx: &egui::Context) {
         let (slot, ctx) = (self.picked_uploads.clone(), ctx.clone());
         std::thread::spawn(move || {
-            let files = super::picking(|| rfd::FileDialog::new().set_title(crate::tr!("nav-upload-music")).add_filter("Audio", UPLOAD_EXTS).pick_files());
+            let files = super::picking(|| crate::filedialog::pick_files(crate::tr!("nav-upload-music"), "Audio", UPLOAD_EXTS));
             if let Some(files) = files {
                 *slot.lock().unwrap() = Some(files);
                 ctx.request_repaint();
@@ -25,7 +25,7 @@ impl App {
     pub(super) fn pick_cover(&self, ctx: &egui::Context, playlist: String) {
         let (slot, ctx) = (self.picked_cover.clone(), ctx.clone());
         std::thread::spawn(move || {
-            let file = super::picking(|| rfd::FileDialog::new().set_title(crate::tr!("dialog-change-picture")).add_filter("Images", &["jpg", "jpeg", "png", "webp"]).pick_file());
+            let file = super::picking(|| crate::filedialog::pick_file(crate::tr!("dialog-change-picture"), "Images", &["jpg", "jpeg", "png", "webp"], None));
             if let Some(file) = file {
                 *slot.lock().unwrap() = Some((playlist, std::fs::read(file).map_err(Into::into).and_then(|b| crate::art::playlist_cover(&b))));
                 ctx.request_repaint();
@@ -117,11 +117,11 @@ pub(super) fn cookie_paste_box(
     let can_submit = !busy && !text.trim().is_empty();
     ui.add_space(8.0);
     let mut submit = false;
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
         if super::widgets::pill(ui, crate::tr!("settings-open-in-browser"), Some(crate::theme::icon::LINK), false).clicked() {
             ui.ctx().open_url(egui::OpenUrl::new_tab(url));
         }
-        ui.add_space(8.0);
         if ui.add_enabled_ui(can_submit, |ui| super::widgets::pill(ui, crate::tr!("settings-sign-in"), None, true)).inner.clicked() {
             submit = true;
         }

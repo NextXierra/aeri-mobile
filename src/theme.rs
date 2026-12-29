@@ -1633,7 +1633,19 @@ const CANDIDATES: &[(&str, u32)] = &[
     ("/System/Library/Fonts/Apple Symbols.ttf", 0),
 ];
 
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(target_os = "android")]
+const CANDIDATES: &[(&str, u32)] = &[
+    ("/system/fonts/Roboto-Regular.ttf", 0),
+    ("/system/fonts/NotoSansCJK-Regular.ttc", 0),
+    ("/system/fonts/NotoNaskhArabic-Regular.ttf", 0),
+    ("/system/fonts/NotoSansHebrew-Regular.ttf", 0),
+    ("/system/fonts/NotoSansDevanagari-Regular.ttf", 0),
+    ("/system/fonts/NotoSansThai-Regular.ttf", 0),
+    ("/system/fonts/NotoSansSymbols-Regular-Subsetted.ttf", 0),
+    ("/system/fonts/NotoSansSymbols-Regular-Subsetted2.ttf", 0),
+];
+
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
 const CANDIDATES: &[(&str, u32)] = &[
     ("/usr/share/fonts/noto/NotoSans-Regular.ttf", 0),
     ("/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf", 0),
@@ -1651,7 +1663,9 @@ const CANDIDATES: &[(&str, u32)] = &[
 const COLOR_EMOJI: &[&str] = &["C:\\Windows\\Fonts\\seguiemj.ttf"];
 #[cfg(target_os = "macos")]
 const COLOR_EMOJI: &[&str] = &["/System/Library/Fonts/Apple Color Emoji.ttc"];
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(target_os = "android")]
+const COLOR_EMOJI: &[&str] = &["/system/fonts/NotoColorEmoji.ttf"];
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
 const COLOR_EMOJI: &[&str] = &[
     "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
     "/usr/share/fonts/noto-emoji/NotoColorEmoji.ttf",

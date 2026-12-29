@@ -432,13 +432,23 @@ impl Cfg {
             scroll_ease: Bezier(s.scroll_ease[0], s.scroll_ease[1], s.scroll_ease[2], s.scroll_ease[3]),
             scroll_offset: s.scroll_offset as f64,
             early_scroll: s.early_scroll as f64,
-            pad: match (s.fullscreen_inline.filter(|_| fullscreen), s.padding_vw) {
-                (Some([a, b]), _) => (a, b),
-                (None, Some([lo, vw, hi])) => {
-                    let p = (viewport * vw / 100.0).clamp(lo, hi);
-                    (p, p)
+            pad: {
+                let (p0, p1) = match (s.fullscreen_inline.filter(|_| fullscreen), s.padding_vw) {
+                    (Some([a, b]), _) => (a, b),
+                    (None, Some([lo, vw, hi])) => {
+                        let p = (viewport * vw / 100.0).clamp(lo, hi);
+                        (p, p)
+                    }
+                    _ => (s.padding_inline[0] * rem / 10.0, s.padding_inline[1] * rem / 10.0),
+                };
+                let max_pad = (viewport - 80.0).max(0.0);
+                let total = p0 + p1;
+                if total > max_pad && total > 0.0 {
+                    let scale = max_pad / total;
+                    (p0 * scale, p1 * scale)
+                } else {
+                    (p0, p1)
                 }
-                _ => (s.padding_inline[0] * rem / 10.0, s.padding_inline[1] * rem / 10.0),
             },
             glow_alpha: s.glow_alpha,
             long_glow_alpha: s.long_glow_alpha,
@@ -838,7 +848,7 @@ fn flow(fonts: &mut FontsView<'_>, toks: Vec<Tok>, font: &FontId, max_w: f32, li
     // spaces to break at) is split into its characters, sharing its time, so it can wrap.
     let toks = toks.into_iter().flat_map(|t| {
         // Not right-to-left words either: their letters, laid out one by one, would read backwards.
-        if t.space || joining_script(&t.text) || crate::bidi::has_rtl(&t.text) || t.text.chars().count() < 2 || text_size(fonts, &t.text, font).x <= max_w {
+        if t.space || joining_script(&t.text) || crate::bidi::has_rtl(&t.text) || t.text.chars().count() < 2 || text_size(fonts, &t.text, font).x + spacing * t.text.chars().count() as f32 <= max_w {
             return vec![t];
         }
         let n = t.text.chars().count();
@@ -1207,7 +1217,7 @@ fn build_block(fonts: &mut FontsView<'_>, cfg: &Cfg, l: &Line, index: usize, wid
         let pill = cfg.roman_pill;
         // A pill's padding, and its 1 px outline on each side.
         let (pad, edge) = if pill { (cfg.pill_pad(true), 1.0) } else { (Vec2::ZERO, 0.0) };
-        let inner_w = content_w - pad.x * 2.0 - edge * 2.0;
+        let inner_w = (content_w - pad.x * 2.0 - edge * 2.0).max(20.0);
         let (body, inner, id) = match r {
             Roman::Timed(parts, text) => {
                 let toks: Vec<Tok> = parts.iter().flat_map(split_part).collect();
@@ -1225,8 +1235,8 @@ fn build_block(fonts: &mut FontsView<'_>, cfg: &Cfg, l: &Line, index: usize, wid
         let size = inner + pad * 2.0 + Vec2::splat(edge * 2.0);
         let x = match align {
             Align::Left => 0.0,
-            Align::Right => content_w - size.x,
-            Align::Center => (content_w - size.x) * 0.5,
+            Align::Right => (content_w - size.x).max(0.0),
+            Align::Center => ((content_w - size.x) * 0.5).max(0.0),
         };
         let rect = Rect::from_min_size(pos2(x, y), size);
         // Timed words sit inside the pill's padding.
@@ -1241,14 +1251,14 @@ fn build_block(fonts: &mut FontsView<'_>, cfg: &Cfg, l: &Line, index: usize, wid
         y += gap;
         let pill = cfg.trans_pill;
         let (pad, edge) = if pill { (cfg.pill_pad(false), 1.0) } else { (Vec2::ZERO, 0.0) };
-        let inner_w = content_w - pad.x * 2.0 - edge * 2.0;
+        let inner_w = (content_w - pad.x * 2.0 - edge * 2.0).max(20.0);
         let font = cfg.trans_font(t);
         let g = deco_galley(fonts, t.to_owned(), font.clone(), inner_w, align);
         let size = g.size() + pad * 2.0 + Vec2::splat(edge * 2.0);
         let x = match align {
             Align::Left => 0.0,
-            Align::Right => content_w - size.x,
-            Align::Center => (content_w - size.x) * 0.5,
+            Align::Right => (content_w - size.x).max(0.0),
+            Align::Center => ((content_w - size.x) * 0.5).max(0.0),
         };
         block.decos.push(Deco { body: DecoBody::Text(t.to_owned(), font), rect: Rect::from_min_size(pos2(x, y), size), pill, roman: false, inset: pad + Vec2::splat(edge), radius: cfg.deco_unit(false), id: hash(("t", t)), wrap: inner_w });
         y += size.y;
@@ -1945,7 +1955,7 @@ impl View {
         let painter = ui.painter_at(rect);
         let origin_y = rect.top() - self.scroll_top + layout.pad_top;
         let x0 = rect.left() + cfg.pad.0;
-        let line_w = rect.width() - cfg.pad.0 - cfg.pad.1;
+        let line_w = (rect.width() - cfg.pad.0 - cfg.pad.1).max(80.0_f32.min(rect.width()));
         let atlas = ctx.fonts(|fv| fv.font_image_size());
         let ppp = ctx.pixels_per_point();
         let mut seek = None;
@@ -2003,7 +2013,7 @@ impl View {
                 let ink = cfg.ink.unwrap_or(Color32::WHITE);
                 let color = theme::with_alpha(ink, a);
                 let o = transform_origin(block_rect, b.align, content.x);
-                let wrap = line_w - cfg.size * 0.5;
+                let wrap = (line_w - cfg.size * 0.5).max(40.0);
                 let xf = Xf { origin: o, scale: cfg.scale, content };
                 let mut y = cfg.padding + cfg.credits_margin;
                 if !text.is_empty() && theme_a >= 0.0 {
@@ -2434,7 +2444,7 @@ impl View {
     }
 
     fn relayout(&mut self, ui: &mut egui::Ui, cfg: &Cfg, f: &Frame, key: u64, rect: Rect) {
-        let width = rect.width() - cfg.pad.0 - cfg.pad.1;
+        let width = (rect.width() - cfg.pad.0 - cfg.pad.1).max(80.0_f32.min(rect.width()));
         let lyrics = f.lyrics;
         let mut blocks: Vec<Block> = ui.ctx().fonts_mut(|fonts| {
             lyrics
@@ -2461,7 +2471,7 @@ impl View {
                 n => crate::tr!("player-lyrics-written-by-several", names = names[..n - 1].join(", "), last = names[n - 1].as_str()),
             };
             let font = theme::weighted(cfg.credits_weight, (cfg.size * 0.4).max(12.0));
-            let wrap = width - cfg.size * 0.5;
+            let wrap = (width - cfg.size * 0.5).max(40.0);
             let h = ui.ctx().fonts_mut(|fv| {
                 let writers = if text.is_empty() { 0.0 } else { deco_galley(fv, text.clone(), font.clone(), wrap, Align::Left).size().y };
                 writers + lyrics.unison.as_ref().map_or(0.0, |c| credit_gap(&text, &font) + unison_credit(fv, c, &font, wrap, Align::Left).1)

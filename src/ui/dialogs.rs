@@ -645,10 +645,12 @@ impl App {
             let (slot, ctx, song_ms) = (d.picked_import.clone(), ui.ctx().clone(), d.track_duration_ms);
             std::thread::spawn(move || {
                 let path = super::picking(|| {
-                    rfd::FileDialog::new()
-                        .set_title(crate::tr!("dialog-lyrics-import"))
-                        .add_filter(crate::tr!("dialog-lyrics-file-filter"), &["lrc", "txt"])
-                        .pick_file()
+                    crate::filedialog::pick_file(
+                        crate::tr!("dialog-lyrics-import"),
+                        crate::tr!("dialog-lyrics-file-filter"),
+                        &["lrc", "txt"],
+                        None,
+                    )
                 });
                 if let Some(path) = path {
                     *slot.lock().unwrap() = Some(import_lyrics(&path, song_ms));
@@ -680,10 +682,10 @@ impl App {
             }
             if d.searching {
                 ui.add_space(16.0);
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = 10.0;
                     widgets::loader(ui);
-                    ui.label(egui::RichText::new(crate::tr!("dialog-lyrics-searching")).font(theme::regular(13.5)).color(theme::text_dim()));
+                    ui.add(egui::Label::new(egui::RichText::new(crate::tr!("dialog-lyrics-searching")).font(theme::regular(13.5)).color(theme::text_dim())).wrap());
                 });
             } else if let Some(res) = &d.results {
                 match res {
@@ -741,13 +743,27 @@ impl App {
                 let body = tr!("settings-backup-stream-prompt-body");
                 ui.add(egui::Label::new(egui::RichText::new(body).font(theme::regular(14.0)).color(theme::text_dim())).wrap().selectable(true));
                 ui.add_space(22.0);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = 10.0;
-                    let enable = widgets::pill(ui, tr!("settings-backup-stream-prompt-enable"), None, true).clicked();
-                    let open = widgets::pill(ui, tr!("settings-backup-stream-prompt-settings"), None, false).clicked();
-                    let dismiss = widgets::pill(ui, tr!("settings-backup-stream-prompt-dismiss"), None, false).clicked();
-                    (enable, open, dismiss)
-                }).inner
+                let need = widgets::pill_width(ui, tr!("settings-backup-stream-prompt-enable"), None)
+                    + widgets::pill_width(ui, tr!("settings-backup-stream-prompt-settings"), None)
+                    + widgets::pill_width(ui, tr!("settings-backup-stream-prompt-dismiss"), None)
+                    + 20.0;
+                if need > ui.available_width() {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+                        let enable = widgets::pill(ui, tr!("settings-backup-stream-prompt-enable"), None, true).clicked();
+                        let open = widgets::pill(ui, tr!("settings-backup-stream-prompt-settings"), None, false).clicked();
+                        let dismiss = widgets::pill(ui, tr!("settings-backup-stream-prompt-dismiss"), None, false).clicked();
+                        (enable, open, dismiss)
+                    }).inner
+                } else {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 10.0;
+                        let enable = widgets::pill(ui, tr!("settings-backup-stream-prompt-enable"), None, true).clicked();
+                        let open = widgets::pill(ui, tr!("settings-backup-stream-prompt-settings"), None, false).clicked();
+                        let dismiss = widgets::pill(ui, tr!("settings-backup-stream-prompt-dismiss"), None, false).clicked();
+                        (enable, open, dismiss)
+                    }).inner
+                }
             }).inner
         });
         let (enable, open, dismiss) = modal.inner;
@@ -872,25 +888,44 @@ enum CoverPick {
 fn cover_picker(ui: &mut Ui, thumbs: &[crate::model::Thumb], change: Option<&NewCover>) -> Option<CoverPick> {
     use egui::{Sense, pos2, vec2};
     field_label(ui, crate::tr!("dialog-picture"));
-    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 88.0), Sense::hover());
-    let art = egui::Rect::from_min_size(row.min, vec2(88.0, 88.0));
-    match change {
+    let avail = ui.available_width();
+    let btns_w = widgets::pill_width(ui, crate::tr!("dialog-change-picture"), Some(theme::icon::UPLOAD))
+        + if matches!(change, Some(NewCover::Removed)) { 0.0 } else { 8.0 + widgets::pill_width(ui, crate::tr!("dialog-remove-picture"), None) };
+    let mut pick = None;
+    let paint_art = |ui: &mut Ui, art: egui::Rect| match change {
         Some(NewCover::Picked(uri, jpeg)) => {
             egui::Image::from_bytes(uri.clone(), egui::load::Bytes::Shared(jpeg.clone())).corner_radius(theme::corner(8.0)).paint_at(ui, art);
         }
         // YouTube Music picks its own once Save is done; until then, no picture.
         Some(NewCover::Removed) => widgets::paint_cover(ui, art, &[], 8.0, 1.0),
         None => widgets::paint_cover(ui, art, thumbs, 8.0, 1.0),
-    }
-    let buttons = egui::Rect::from_min_max(pos2(art.right() + 18.0, row.top()), row.max);
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(buttons).layout(egui::Layout::left_to_right(egui::Align::Center)));
-    child.spacing_mut().item_spacing.x = 8.0;
-    let mut pick = None;
-    if widgets::pill(&mut child, crate::tr!("dialog-change-picture"), Some(theme::icon::UPLOAD), false).clicked() {
-        pick = Some(CoverPick::Change);
-    }
-    if !matches!(change, Some(NewCover::Removed)) && widgets::pill(&mut child, crate::tr!("dialog-remove-picture"), None, false).clicked() {
-        pick = Some(CoverPick::Remove);
+    };
+    if avail < 88.0 + 18.0 + btns_w {
+        let (art, _) = ui.allocate_exact_size(vec2(88.0, 88.0), Sense::hover());
+        paint_art(ui, art);
+        ui.add_space(10.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+            if widgets::pill(ui, crate::tr!("dialog-change-picture"), Some(theme::icon::UPLOAD), false).clicked() {
+                pick = Some(CoverPick::Change);
+            }
+            if !matches!(change, Some(NewCover::Removed)) && widgets::pill(ui, crate::tr!("dialog-remove-picture"), None, false).clicked() {
+                pick = Some(CoverPick::Remove);
+            }
+        });
+    } else {
+        let (row, _) = ui.allocate_exact_size(vec2(avail, 88.0), Sense::hover());
+        let art = egui::Rect::from_min_size(row.min, vec2(88.0, 88.0));
+        paint_art(ui, art);
+        let buttons = egui::Rect::from_min_max(pos2(art.right() + 18.0, row.top()), row.max);
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(buttons).layout(egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true)));
+        child.spacing_mut().item_spacing = vec2(8.0, 6.0);
+        if widgets::pill(&mut child, crate::tr!("dialog-change-picture"), Some(theme::icon::UPLOAD), false).clicked() {
+            pick = Some(CoverPick::Change);
+        }
+        if !matches!(change, Some(NewCover::Removed)) && widgets::pill(&mut child, crate::tr!("dialog-remove-picture"), None, false).clicked() {
+            pick = Some(CoverPick::Remove);
+        }
     }
     pick
 }
@@ -955,7 +990,9 @@ fn privacy_picker(ui: &mut Ui, privacy: &mut Option<String>) {
         let fill = theme::lerp_color(theme::glass(0.06 * h), theme::text(), s);
         if fill.a() > 0 { ui.painter().rect_filled(r, theme::corner(8.0), fill); }
         let color = theme::lerp_color(theme::with_alpha(theme::text(), 0.7 + 0.3 * h), theme::on_text(), s);
-        ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, label, theme::semibold(13.0), color);
+        let g = widgets::galley_based(ui, label, theme::semibold(13.0), color, (r.width() - 8.0).max(16.0), widgets::ui_base());
+        ui.painter().galley(r.center() - g.size() / 2.0, g.clone(), color);
+        widgets::tip_if_elided(ui, r, &g, label);
         if resp.clicked() {
             *privacy = if on { None } else { Some(value.to_owned()) };
         }
@@ -1006,25 +1043,45 @@ fn dialog_buttons(ui: &mut Ui, primary: &str, middle: Option<&str>, enabled: boo
 pub(super) fn dialog_buttons_or(ui: &mut Ui, primary: &str, middle: Option<&str>, other: &str, enabled: bool, accent: Color32) -> (bool, bool, bool) {
     use egui::{Sense, vec2};
     let (mut ok, mut middle_clicked, mut cancel) = (false, false, false);
-    // Just the buttons' height: in a window with room below, a layout given all of it
-    // would center the row in that room.
-    ui.allocate_ui_with_layout(vec2(ui.available_width(), 38.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        ui.spacing_mut().item_spacing.x = 10.0;
-        let fg = theme::on_fill(accent);
-        let g = ui.painter().layout_no_wrap(primary.to_owned(), theme::semibold(14.0), fg);
-        let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 40.0, 38.0), if enabled { Sense::click() } else { Sense::hover() });
+    let avail = ui.available_width();
+    let fg = theme::on_fill(accent);
+    let max_pg = (avail - 40.0).max(40.0);
+    let g = widgets::galley(ui, primary, theme::semibold(14.0), fg, max_pg);
+    let primary_w = g.size().x + 40.0;
+    let need = primary_w
+        + middle.map_or(0.0, |m| 10.0 + widgets::pill_width(ui, m, None))
+        + 10.0 + widgets::pill_width(ui, other, None);
+    let draw_primary = |ui: &mut Ui| {
+        let (rect, resp) = ui.allocate_exact_size(vec2(primary_w.min(avail.max(40.0)), 38.0), if enabled { Sense::click() } else { Sense::hover() });
         let resp = widgets::named(resp, primary);
         let resp = if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
         let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered() && enabled, 0.15);
         let fill = theme::lerp_color(accent, Color32::WHITE, 0.12 * h);
         ui.painter().rect_filled(rect, 19.0, theme::with_alpha(fill, if enabled { 1.0 } else { 0.35 }));
-        ui.painter().galley_with_override_text_color(rect.center() - g.size() / 2.0, g, theme::with_alpha(fg, if enabled { 1.0 } else { 0.6 }));
-        ok = resp.clicked();
-        if let Some(pill) = middle {
-            middle_clicked = widgets::pill(ui, pill, None, false).clicked();
-        }
-        cancel = widgets::pill(ui, other, None, false).clicked();
-    });
+        ui.painter().galley_with_override_text_color(rect.center() - g.size() / 2.0, g.clone(), theme::with_alpha(fg, if enabled { 1.0 } else { 0.6 }));
+        resp.clicked()
+    };
+    if need > avail + 1.0 {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+            ok = draw_primary(ui);
+            if let Some(pill) = middle {
+                middle_clicked = widgets::pill(ui, pill, None, false).clicked();
+            }
+            cancel = widgets::pill(ui, other, None, false).clicked();
+        });
+    } else {
+        // Just the buttons' height: in a window with room below, a layout given all of it
+        // would center the row in that room.
+        ui.allocate_ui_with_layout(vec2(avail, 38.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 10.0;
+            ok = draw_primary(ui);
+            if let Some(pill) = middle {
+                middle_clicked = widgets::pill(ui, pill, None, false).clicked();
+            }
+            cancel = widgets::pill(ui, other, None, false).clicked();
+        });
+    }
     (ok, middle_clicked, cancel)
 }
 
@@ -1399,22 +1456,40 @@ fn confirm(ctx: &egui::Context, heading: &str, body: &str, label: &str, name: &s
             ui.add_space(10.0);
             ui.add(egui::Label::new(egui::RichText::new(body).font(theme::regular(14.0)).color(theme::text_dim())).wrap().selectable(true));
             ui.add_space(22.0);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 10.0;
+            let avail = ui.available_width();
+            let g = widgets::galley(ui, label, theme::semibold(14.0), Color32::WHITE, (avail - 40.0).max(40.0));
+            let confirm_w = g.size().x + 40.0;
+            let need = confirm_w + 10.0 + widgets::pill_width(ui, crate::tr!("ui-cancel"), None);
+            let draw_confirm = |ui: &mut Ui| {
                 // Destructive action in red, white text.
-                let g = ui.painter().layout_no_wrap(label.to_owned(), theme::semibold(14.0), Color32::WHITE);
-                let (rect, resp) = ui.allocate_exact_size(egui::vec2(g.size().x + 40.0, 38.0), egui::Sense::click());
+                let (rect, resp) = ui.allocate_exact_size(egui::vec2(confirm_w.min(avail.max(40.0)), 38.0), egui::Sense::click());
                 let resp = widgets::named(resp, name).on_hover_cursor(egui::CursorIcon::PointingHand);
                 let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
                 ui.painter().rect_filled(rect, 19.0, theme::lerp_color(Color32::from_rgb(214, 40, 57), Color32::from_rgb(236, 56, 72), h));
-                ui.painter().galley(rect.center() - g.size() / 2.0, g, Color32::WHITE);
-                if resp.clicked() {
-                    answer = Some(true);
-                }
-                if widgets::pill(ui, crate::tr!("ui-cancel"), None, false).clicked() {
-                    answer = Some(false);
-                }
-            });
+                ui.painter().galley(rect.center() - g.size() / 2.0, g.clone(), Color32::WHITE);
+                resp.clicked()
+            };
+            if need > avail + 1.0 {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+                    if draw_confirm(ui) {
+                        answer = Some(true);
+                    }
+                    if widgets::pill(ui, crate::tr!("ui-cancel"), None, false).clicked() {
+                        answer = Some(false);
+                    }
+                });
+            } else {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 10.0;
+                    if draw_confirm(ui) {
+                        answer = Some(true);
+                    }
+                    if widgets::pill(ui, crate::tr!("ui-cancel"), None, false).clicked() {
+                        answer = Some(false);
+                    }
+                });
+            }
         });
     });
     if answer.is_none() && (modal.should_close() || ctx.input(|i| i.key_pressed(egui::Key::Escape))) {

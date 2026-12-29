@@ -77,7 +77,7 @@ use std::time::Duration;
 
 use crossbeam_channel::Receiver;
 use egui::{Color32, Ui};
-use souvlaki::MediaControlEvent;
+use crate::media::MediaControlEvent;
 
 use crate::audio::{AudioEvent, AudioHandle};
 use crate::backend::{ArtistPage, Backend, Explore, Library, Req, Resp, SearchResults};
@@ -1547,6 +1547,62 @@ impl App {
         [self.scrobble_wait(), sleep, buffering, jam, mpris].into_iter().flatten().min()
     }
 
+    /// How long the Android background ticker may sleep before checking clock-driven tasks again.
+    #[cfg(target_os = "android")]
+    pub fn bg_wait(&self) -> Duration {
+        let playing = self.playing() || self.buffering;
+        self.hidden_wait(playing).unwrap_or(Duration::from_secs(5)).min(if playing || self.jam.active() {
+            Duration::from_secs(1)
+        } else {
+            Duration::from_secs(5)
+        })
+    }
+
+    /// Run playback-critical logic while Android's Activity/window is suspended so notification
+    /// controls, cover updates, track auto-advance, seek sync, and scrobbles never stall.
+    #[cfg(target_os = "android")]
+    pub fn tick_background(&mut self, ctx: &egui::Context) {
+        let now = clock();
+        self.pump(ctx, now);
+        self.sync_history_queue();
+        self.sync_sleep();
+        self.sync_staged();
+        self.skip_segments(ctx);
+        self.keep_looping(ctx);
+        if crate::android::take_open_now_playing() && self.current().is_some() {
+            self.np_open = true;
+            self.settings_open = false;
+        }
+        let playing = self.playing() || self.buffering;
+        let live = self.is_live();
+        let liked = self.heard_liked();
+        if let Some(m) = &mut self.media {
+            m.set_direct(self.queue.index.is_some() && self.resume_at.is_none() && !self.jam.guest());
+            if self.resume_at.is_none() {
+                m.sync_length(self.audio.status.stream_duration(self.generation), live);
+            }
+            let at = if self.phones.on() { None } else { self.resume_at };
+            let pos = (!live).then(|| at.unwrap_or_else(|| self.audio.status.position()));
+            m.sync_speed(self.audio.status.speed());
+            m.sync(playing, self.buffering, pos);
+            let _ = m.sync_volume(self.audio.volume());
+            m.sync_modes(self.queue.shuffled(), self.queue.repeat);
+            m.sync_liked(liked);
+        }
+        if let Some(a) = &mut self.awake {
+            a.set(crate::awake::Keep::of(playing && !self.phones.on(), false, self.keep_screen_on));
+        }
+        for a in std::mem::take(&mut self.actions) {
+            self.apply(a);
+        }
+        jam::tick(self);
+        self.poll_offline_play();
+        self.sync_song_sound();
+        self.sync_tempo();
+        self.sync_scrobbles();
+        self.sync_history();
+    }
+
     /// Keep the audio thread's spectrum work tied to the one surface that shows it: now
     /// playing's visualizer. The playing row's bars are drawn without it.
     fn sync_spectrum(&mut self) {
@@ -1916,7 +1972,7 @@ impl App {
             hidden_since: None,
             trim: Trim::No,
             good_window: get("window"),
-            sidebar_collapsed: get("sidebar_collapsed").is_some_and(|v| v == "1"),
+            sidebar_collapsed: get("sidebar_collapsed").map_or(cfg!(target_os = "android"), |v| v == "1"),
             update_checked: None,
             update_announced: false,
             update_seen: get("update_seen"),
@@ -2327,6 +2383,36 @@ impl App {
         } else if let Some(p) = self.back.pop() {
             self.forward.push(std::mem::replace(&mut self.page, p));
             self.page_loaded();
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    fn can_consume_android_back(&self) -> bool {
+        self.dialog.is_some()
+            || self.notes_dialog.is_some()
+            || self.palette.is_open()
+            || (self.queue_open && !self.np_open)
+            || self.fullscreen
+            || self.np_open
+            || self.settings_open
+            || self.search_all_shown().is_some()
+            || !self.back.is_empty()
+    }
+
+    #[cfg(target_os = "android")]
+    fn handle_android_back(&mut self, ctx: &egui::Context) {
+        if self.dialog.is_some() {
+            self.dialog = None;
+        } else if self.notes_dialog.is_some() {
+            self.notes_dialog = None;
+        } else if self.palette.is_open() {
+            self.palette.close();
+        } else if self.queue_open && !self.np_open {
+            self.queue_open = false;
+        } else if self.settings_open && self.settings_page {
+            self.settings_page = false;
+        } else {
+            self.nav_back(ctx);
         }
     }
 
@@ -2978,9 +3064,15 @@ impl eframe::App for App {
         self.skip_segments(ctx);
         self.keep_looping(ctx);
         hotkeys::poll(self, ctx, frame);
+        #[cfg(target_os = "android")]
+        if crate::android::take_open_now_playing() && self.current().is_some() {
+            self.np_open = true;
+            self.settings_open = false;
+        }
         // System media controls and taskbar buttons follow the player however it changed.
         let playing = self.playing() || self.buffering;
         let live = self.is_live();
+        let liked = self.heard_liked();
         if let Some(m) = &mut self.media {
             // Play and pause from the OS skip the frame while they'd do what `toggle` does.
             m.set_direct(self.queue.index.is_some() && self.resume_at.is_none() && !self.jam.guest());
@@ -2991,11 +3083,17 @@ impl eframe::App for App {
             // A song not loaded yet is at its start point; the player may still be stopping.
             let at = if self.phones.on() { None } else { self.resume_at };
             let pos = (!live).then(|| at.unwrap_or_else(|| self.audio.status.position()));
+            #[cfg(target_os = "android")]
+            m.sync_speed(self.audio.status.speed());
             m.sync(playing, self.buffering, pos);
             if let Some(wait) = m.sync_volume(self.audio.volume()) {
                 ctx.request_repaint_after(wait);
             }
             m.sync_modes(self.queue.shuffled(), self.queue.repeat);
+            #[cfg(target_os = "android")]
+            m.sync_liked(liked);
+            #[cfg(not(target_os = "android"))]
+            let _ = liked;
         }
         // No sleep while playing, and the screen stays on for a video on show: this song's
         // (picture in picture keeps the last one's player for a song after it), or for
@@ -3215,6 +3313,12 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         // Linux: links asked for this frame are opened with the session's own environment (see `open`).
         let _links = crate::open::DrainLinks(ctx.clone());
+        #[cfg(target_os = "android")]
+        {
+            while crate::android::take_back_pressed() {
+                self.handle_android_back(&ctx);
+            }
+        }
         self.shortcuts(&ctx);
         // Full screen is now playing's: whatever closes it (L, a link to a page, the queue
         // emptied under it) leaves full screen too, or the window would stay full screen
@@ -3245,7 +3349,28 @@ impl eframe::App for App {
             return;
         }
         self.sync_spectrum();
-        let screen = ctx.content_rect();
+        let full_screen = ctx.content_rect();
+        #[cfg(target_os = "android")]
+        let safe_insets = crate::android::safe_insets_points(ctx.pixels_per_point());
+        #[cfg(target_os = "android")]
+        let screen = safe_insets.apply(full_screen);
+        #[cfg(not(target_os = "android"))]
+        let screen = full_screen;
+        #[cfg(target_os = "android")]
+        {
+            use std::sync::atomic::{AtomicBool, Ordering};
+            static AUTO_ZOOM_ACTIVE: AtomicBool = AtomicBool::new(false);
+            let cur_zoom = ctx.zoom_factor();
+            let unzoomed_w = screen.width() * cur_zoom;
+            if unzoomed_w > 1.0 && unzoomed_w < 360.0 {
+                if (cur_zoom - 1.0).abs() < 0.001 || AUTO_ZOOM_ACTIVE.load(Ordering::Relaxed) {
+                    ctx.set_zoom_factor((unzoomed_w / 360.0).clamp(0.75, 1.0));
+                    AUTO_ZOOM_ACTIVE.store(true, Ordering::Relaxed);
+                }
+            } else if unzoomed_w >= 360.0 && AUTO_ZOOM_ACTIVE.swap(false, Ordering::Relaxed) {
+                ctx.set_zoom_factor(1.0);
+            }
+        }
 
         self.sync_look();
         self.art_blend = self.art_blend_at(now);
@@ -3338,7 +3463,23 @@ impl eframe::App for App {
             // Not drawn, but now playing's own backdrop runs on the same clock.
             shell::background_clock(self, now);
         } else {
-            shell::background(self, ui, screen, now);
+            shell::background(self, ui, full_screen, now);
+        }
+        #[cfg(target_os = "android")]
+        {
+            let clear = egui::Frame::NONE;
+            if safe_insets.top > 0.0 {
+                egui::Panel::top("android-safe-top").resizable(false).exact_size(safe_insets.top).frame(clear).show_separator_line(false).show(ui, |_| {});
+            }
+            if safe_insets.bottom > 0.0 {
+                egui::Panel::bottom("android-safe-bottom").resizable(false).exact_size(safe_insets.bottom).frame(clear).show_separator_line(false).show(ui, |_| {});
+            }
+            if safe_insets.left > 0.0 {
+                egui::Panel::left("android-safe-left").resizable(false).exact_size(safe_insets.left).frame(clear).show_separator_line(false).show(ui, |_| {});
+            }
+            if safe_insets.right > 0.0 {
+                egui::Panel::right("android-safe-right").resizable(false).exact_size(safe_insets.right).frame(clear).show_separator_line(false).show(ui, |_| {});
+            }
         }
         // Song menus everywhere (now playing's too) offer Hide or Unhide by it.
         ctx.data_mut(|d| d.insert_temp(egui::Id::unique("hidden-tracks"), Arc::clone(&self.hiding)));
@@ -3380,7 +3521,8 @@ impl eframe::App for App {
         // While now playing is up or on its way, it's one sheet over the whole window, the
         // part under the player bar included. The bar then goes on a layer of its own, kept
         // just above it, so the sheet slides up behind the bar instead of over it.
-        let over_np = (!self.fullscreen && np > 0.001).then(|| {
+        let mobile_portrait = mobile_portrait(&ctx);
+        let over_np = (!mobile_portrait && !self.fullscreen && np > 0.001).then(|| {
             let bar = nowplaying::bar_layer();
             ctx.set_sublayer(nowplaying::layer(), bar);
             bar
@@ -3388,10 +3530,40 @@ impl eframe::App for App {
         nowplaying::tuck_bar(self, &ctx, now);
         let tucked = egui::vec2(0.0, self.bar_height() * self.bar_away);
         // The sidebar goes down beside a floating bar: the bar's panel comes after it then.
-        let beside_bar = app_style.sidebar_full_height && look.chrome.player_bar == crate::preset::PlayerBar::Floating && !self.fullscreen && !covered;
+        let beside_bar = !mobile_portrait && app_style.sidebar_full_height && look.chrome.player_bar == crate::preset::PlayerBar::Floating && !self.fullscreen && !covered;
         // What of the sidebar is below the Settings sheet's region.
         let mut side_foot = None;
-        if !self.fullscreen && !beside_bar {
+        if mobile_portrait && !self.fullscreen && !covered {
+            let pages = theme::set_mode(&ctx, bar_light);
+            let nav_fill = shell::bar_fill(shell::flat_bar_color(self), look, 0.94);
+            egui::Panel::bottom("mobile-nav")
+                .resizable(false)
+                .exact_size(shell::MOBILE_NAV_H)
+                .frame(egui::Frame::new().fill(nav_fill))
+                .show_separator_line(false)
+                .show(ui, |ui| {
+                    if bar_light != light {
+                        ui.style_mut().visuals = ctx.global_style().visuals.clone();
+                    }
+                    let top = ui.max_rect().top() + 0.5;
+                    ui.painter().hline(ui.max_rect().x_range(), top, egui::Stroke::new(1.0, theme::glass(0.08)));
+                    shell::mobile_bottom_nav(self, ui);
+                });
+            if self.current().is_some() {
+                egui::Panel::bottom("player")
+                    .resizable(false)
+                    .exact_size(shell::MOBILE_MINI_BAR_H)
+                    .frame(egui::Frame::NONE)
+                    .show_separator_line(false)
+                    .show(ui, |ui| {
+                        if bar_light != light {
+                            ui.style_mut().visuals = ctx.global_style().visuals.clone();
+                        }
+                        shell::mobile_mini_bar(self, ui, now);
+                    });
+            }
+            theme::set_mode(&ctx, pages);
+        } else if !self.fullscreen && !beside_bar && !mobile_portrait {
             let pages = theme::set_mode(&ctx, bar_light);
             let floating = look.chrome.player_bar == crate::preset::PlayerBar::Floating;
             let bar_alpha = app_style.bar_alpha.clamp(0.0, 1.0);
@@ -3437,61 +3609,75 @@ impl eframe::App for App {
             theme::set_mode(&ctx, pages);
         }
         self.queue_float = None;
-        if self.fullscreen || covered {
+        if self.fullscreen || covered || mobile_portrait {
             shell::sidebar_resize_settle(self, &ctx);
         }
         if !self.fullscreen && !covered {
-            use crate::preset::SidebarStyle;
-            let side_alpha = app_style.sidebar_alpha.clamp(0.0, 1.0);
-            // Clear over the top of a page, filling in as it scrolls.
-            let side_alpha = if app_style.nav_item.scroll_fill { side_alpha * (self.page_scrolled / 40.0).clamp(0.0, 1.0) } else { side_alpha };
-            // The logo's row is 32 points tall.
-            // On macOS the window controls and sidebar toggle occupy the row above it.
-            let below = if cfg!(target_os = "macos") { titlebar::HEIGHT as i8 } else { 0 };
-            let side_margin = egui::Margin { left: 14, right: 14, top: titlebar::top_margin(16, 32.0) + below, bottom: 16 };
-            let border = egui::Stroke::new(if app_style.sidebar_border > 0.0 { 1.0 } else { 0.0 }, theme::glass(app_style.sidebar_border));
-            let side_frame = match app_style.sidebar {
-                SidebarStyle::Glass => egui::Frame::new().fill(theme::panel(side_alpha)).inner_margin(side_margin),
-                SidebarStyle::Transparent => egui::Frame::new().inner_margin(side_margin),
-                SidebarStyle::Solid => egui::Frame::new().fill(look.solid()).stroke(border).inner_margin(side_margin),
-                SidebarStyle::Floating => egui::Frame::new()
-                    .fill(theme::panel(side_alpha.max(0.3)))
-                    .stroke(egui::Stroke::new(1.0, theme::glass_panel(0.08)))
-                    .corner_radius(egui::CornerRadius::same(theme::panel_radius().max(12)))
-                    .outer_margin(egui::Margin { left: 10, right: 4, top: 10 + below, bottom: 10 })
-                    .inner_margin(egui::Margin::symmetric(12, 14)),
-            };
-            // As wide as it's drawn: the rail's width once collapsed.
-            let full_side = shell::sidebar_w(self, &ctx);
-            let collapse = shell::sidebar_collapse(self, &ctx);
-            let side_w = full_side - (full_side - shell::rail_w(self)) * collapse;
-            let side = egui::Panel::left("nav").resizable(false)
-                .exact_size(side_w)
-                .frame(side_frame)
-                .show_separator_line(false)
-                .show(ui, |ui| {
-                    if let (Some([a, px]), Some(bg)) = (app_style.nav_item.cover_tint.filter(|_| !light && !self.flat_bg), self.bg.as_ref()) {
-                        // The cover's blur showing through the top of the sidebar, fading out.
-                        let r = ui.max_rect().expand2(egui::vec2(14.0, 0.0));
-                        let band = egui::Rect::from_min_size(egui::pos2(r.left(), screen.top()), egui::vec2(r.width(), px));
-                        let b = &look.background;
-                        bg.paint(&ui.painter().with_clip_rect(band), screen, crate::shader::Params { time: 0.0, blend: self.art_blend, intensity: 0.0, saturation: b.saturation, dim: a, dim_prev: a, scale: b.scale, contrast: 1.0, dither: b.dither, rotate: 0.0, alpha: 1.0 });
-                        shell::vgradient(ui.painter(), band, Color32::TRANSPARENT, shell::base_color(self));
-                    }
-                    shell::sidebar(self, ui)
-                });
-            // Once it's all the way open, and Now Playing isn't over it: its edge drags.
-            if collapse < 0.01 && !shell::is_rail(self) && (np == 0.0 || shell::sidebar_resizing(&ctx)) {
-                shell::sidebar_resize_handle(self, &ctx, side.response.rect - side_frame.outer_margin);
+            let (side_w, side_rect_opt) = if mobile_portrait {
+                (0.0, None)
             } else {
-                shell::sidebar_resize_settle(self, &ctx);
-            }
+                use crate::preset::SidebarStyle;
+                let side_alpha = app_style.sidebar_alpha.clamp(0.0, 1.0);
+                // Clear over the top of a page, filling in as it scrolls.
+                let side_alpha = if app_style.nav_item.scroll_fill { side_alpha * (self.page_scrolled / 40.0).clamp(0.0, 1.0) } else { side_alpha };
+                // The logo's row is 32 points tall.
+                // On macOS the window controls and sidebar toggle occupy the row above it.
+                let below = if cfg!(target_os = "macos") { titlebar::HEIGHT as i8 } else { 0 };
+                let side_margin = egui::Margin { left: 14, right: 14, top: titlebar::top_margin(16, 32.0) + below, bottom: 16 };
+                let border = egui::Stroke::new(if app_style.sidebar_border > 0.0 { 1.0 } else { 0.0 }, theme::glass(app_style.sidebar_border));
+                let side_frame = match app_style.sidebar {
+                    SidebarStyle::Glass => egui::Frame::new().fill(theme::panel(side_alpha)).inner_margin(side_margin),
+                    SidebarStyle::Transparent => egui::Frame::new().inner_margin(side_margin),
+                    SidebarStyle::Solid => egui::Frame::new().fill(look.solid()).stroke(border).inner_margin(side_margin),
+                    SidebarStyle::Floating => egui::Frame::new()
+                        .fill(theme::panel(side_alpha.max(0.3)))
+                        .stroke(egui::Stroke::new(1.0, theme::glass_panel(0.08)))
+                        .corner_radius(egui::CornerRadius::same(theme::panel_radius().max(12)))
+                        .outer_margin(egui::Margin { left: 10, right: 4, top: 10 + below, bottom: 10 })
+                        .inner_margin(egui::Margin::symmetric(12, 14)),
+                };
+                // As wide as it's drawn: the rail's width once collapsed.
+                let full_side = shell::sidebar_w(self, &ctx);
+                let collapse = shell::sidebar_collapse(self, &ctx);
+                let side_w = full_side - (full_side - shell::rail_w(self)) * collapse;
+                let side = egui::Panel::left("nav").resizable(false)
+                    .exact_size(side_w)
+                    .frame(side_frame)
+                    .show_separator_line(false)
+                    .show(ui, |ui| {
+                        if let (Some([a, px]), Some(bg)) = (app_style.nav_item.cover_tint.filter(|_| !light && !self.flat_bg), self.bg.as_ref()) {
+                            // The cover's blur showing through the top of the sidebar, fading out.
+                            let r = ui.max_rect().expand2(egui::vec2(14.0, 0.0));
+                            let band = egui::Rect::from_min_size(egui::pos2(r.left(), screen.top()), egui::vec2(r.width(), px));
+                            let b = &look.background;
+                            bg.paint(&ui.painter().with_clip_rect(band), screen, crate::shader::Params { time: 0.0, blend: self.art_blend, intensity: 0.0, saturation: b.saturation, dim: a, dim_prev: a, scale: b.scale, contrast: 1.0, dither: b.dither, rotate: 0.0, alpha: 1.0 });
+                            shell::vgradient(ui.painter(), band, Color32::TRANSPARENT, shell::base_color(self));
+                        }
+                        shell::sidebar(self, ui)
+                    });
+                // Once it's all the way open, and Now Playing isn't over it: its edge drags.
+                if collapse < 0.01 && !shell::is_rail(self) && (np == 0.0 || shell::sidebar_resizing(&ctx)) {
+                    shell::sidebar_resize_handle(self, &ctx, side.response.rect - side_frame.outer_margin);
+                } else {
+                    shell::sidebar_resize_settle(self, &ctx);
+                }
+                (side_w, Some((side.response.rect, full_side, side_frame, collapse)))
+            };
             let q = theme::anim_bool(&ctx, "queue-drawer", self.queue_open && !self.np_open, 0.25).min(1.0);
             if q > 0.01 && screen.width() < 1000.0 {
                 // No room to give it without crushing the page: it floats over that instead,
                 // no wider than its default, since it has no edge to drag narrower here.
-                let w = shell::queue_w(self, (screen.width() - 40.0).min(shell::QUEUE_W.1));
-                let r = egui::Rect::from_min_size(egui::pos2(screen.right() - w * q, screen.top()), egui::vec2(w, screen.height() - self.bar_height()));
+                let w = if screen.width() < 420.0 {
+                    (screen.width() - 24.0).clamp(200.0, shell::QUEUE_W.1)
+                } else {
+                    shell::queue_w(self, (screen.width() - 40.0).min(shell::QUEUE_W.1))
+                };
+                let bottom_clearance = if mobile_portrait {
+                    shell::MOBILE_NAV_H + if self.current().is_some() { shell::MOBILE_MINI_BAR_H } else { 0.0 }
+                } else {
+                    self.bar_height()
+                };
+                let r = egui::Rect::from_min_size(egui::pos2(screen.right() - w * q, screen.top()), egui::vec2(w, (screen.height() - bottom_clearance).max(1.0)));
                 self.queue_float = Some(r);
                 // Read before the drawer draws: a click closes its menus as they're drawn. The first
                 // sees one the sidebar already closed that way, the second one yet to draw.
@@ -3529,7 +3715,7 @@ impl eframe::App for App {
             }
             // After Up next, so a full-height drawer reaches the window's bottom beside the
             // floating player bar instead of stopping above it (#1217).
-            if beside_bar {
+            if beside_bar && let Some((side_rect, ..)) = side_rect_opt {
                 let [x, y] = look.chrome.bar_margin;
                 let r = egui::Panel::bottom("player").resizable(false)
                     .exact_size(self.bar_height())
@@ -3538,13 +3724,14 @@ impl eframe::App for App {
                     .show(ui, |ui| ui.max_rect())
                     .inner;
                 // Now playing covers the sidebar: as it opens, the bar goes where it is without one.
-                let slot = r.with_min_x(r.left() - side.response.rect.width());
+                let slot = r.with_min_x(r.left() - side_rect.width());
                 floating_slot = Some(shell::floating_rect_beside(look, slot, r.left()).lerp_towards(&shell::floating_rect(look, slot), np));
-                side_foot = Some(side.response.rect.with_min_y(screen.bottom() - self.bar_height()));
+                side_foot = Some(side_rect.with_min_y(screen.bottom() - self.bar_height()));
             }
             let sheet = app_style.sheet.map_or((Color32::TRANSPARENT, 0), |[a, r]| (theme::glass(a), r as u8));
+            let left_pad = if mobile_portrait { 14 } else { 28 };
             let _content = egui::CentralPanel::default()
-                .frame(egui::Frame::new().fill(sheet.0).corner_radius(egui::CornerRadius { nw: sheet.1, ne: 0, sw: 0, se: 0 }).inner_margin(egui::Margin { left: 28, right: 0, top: titlebar::top_margin(14, 42.0), bottom: 0 }))
+                .frame(egui::Frame::new().fill(sheet.0).corner_radius(egui::CornerRadius { nw: sheet.1, ne: 0, sw: 0, se: 0 }).inner_margin(egui::Margin { left: left_pad, right: 0, top: titlebar::top_margin(14, 42.0), bottom: 0 }))
                 .show(ui, |ui| {
                     let glass = crate::shader::glass_ready() && !light;
                     let under_top = glass && app_style.glass.top_bar.is_some();
@@ -3580,8 +3767,8 @@ impl eframe::App for App {
                     shell::top_bar(self, &mut row)
                 });
             #[cfg(target_os = "macos")]
-            {
-                let open_right = side.response.rect.left() + full_side - f32::from(side_frame.outer_margin.right);
+            if let Some((side_rect, full_side, side_frame, collapse)) = side_rect_opt {
+                let open_right = side_rect.left() + full_side - f32::from(side_frame.outer_margin.right);
                 let r = titlebar::sidebar_button_rect(&ctx, open_right, _content.inner, collapse);
                 shell::macos_sidebar_button(self, ui, r);
             }
@@ -3606,7 +3793,7 @@ impl eframe::App for App {
         if self.np_open {
             self.settings_open = false;
         }
-        let under_bar = if self.fullscreen { 0.0 } else { self.bar_height() };
+        let under_bar = if self.fullscreen || mobile_portrait { 0.0 } else { self.bar_height() };
         pages::settings_sheet(self, &ctx, screen.with_max_y(screen.bottom() - under_bar));
         // A click on the sidebar closes it all the way down, beside the bar too.
         if let Some(r) = side_foot.filter(|_| self.settings_open) {
@@ -3666,6 +3853,18 @@ impl eframe::App for App {
         self.autoscroll.after_frame(&ctx);
         // Last, so it wins over whatever pointer a hover asked for.
         pointer_hide::after_frame(&ctx, self.fullscreen, self.autoscroll.active(), now);
+        #[cfg(target_os = "android")]
+        {
+            crate::android::set_can_consume_back(self.can_consume_android_back());
+            crate::android::sync_ime(ctx.egui_wants_keyboard_input());
+            ctx.output(|o| {
+                for cmd in &o.commands {
+                    if let egui::OutputCommand::CopyText(text) = cmd {
+                        crate::android::clipboard_set(text);
+                    }
+                }
+            });
+        }
         // Next frame's root starts from the pages' mode.
         theme::set_mode(&ctx, light);
     }
@@ -3760,6 +3959,12 @@ impl eframe::App for App {
 
 /// How often what the app keeps is saved.
 const AUTO_SAVE: Duration = Duration::from_secs(30);
+
+/// True on Android portrait phones (`width < 600pt`), switching from the desktop sidebar
+/// and full player bar to the bottom navigation bar and floating mini player.
+pub(super) fn mobile_portrait(ctx: &egui::Context) -> bool {
+    cfg!(target_os = "android") && ctx.content_rect().width() < 600.0
+}
 
 impl App {
     /// Saves while the window is hidden. eframe saves only on frames it draws, none of

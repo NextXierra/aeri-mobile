@@ -726,13 +726,30 @@ impl App {
         let (slot, b) = (self.media_cover.clone(), self.backend.clone());
         let dir = self.backend.data_dir().join("media-cover");
         self.backend.spawn(async move {
+            let path = dir.join(format!("{}.jpg", file_safe(&video_id)));
+            if std::fs::metadata(&path).is_ok_and(|m| m.len() > 0) {
+                *slot.lock().unwrap() = Some((video_id, format!("file://{}", path.display())));
+                b.wake();
+                return;
+            }
             let res = async {
                 let bytes = b.http().get(&url).send().await?.error_for_status()?.bytes().await?;
-                // A new name per song, so Windows doesn't show a cached older cover.
-                let _ = std::fs::remove_dir_all(&dir);
                 std::fs::create_dir_all(&dir)?;
-                let path = dir.join(format!("{}.jpg", file_safe(&video_id)));
-                std::fs::write(&path, &bytes)?;
+                let tmp = dir.join(format!("{}.tmp", file_safe(&video_id)));
+                std::fs::write(&tmp, &bytes)?;
+                std::fs::rename(&tmp, &path)?;
+                // Keep a few recent covers so readers (e.g. Android BitmapFactory) never race with deletion.
+                if let Ok(read) = std::fs::read_dir(&dir) {
+                    let mut files: Vec<_> = read
+                        .filter_map(Result::ok)
+                        .filter(|e| e.path() != path && e.path().extension().is_some_and(|x| x == "jpg"))
+                        .filter_map(|e| e.metadata().ok().and_then(|m| m.modified().ok()).map(|t| (t, e.path())))
+                        .collect();
+                    files.sort_by_key(|a| std::cmp::Reverse(a.0));
+                    for (_, old) in files.into_iter().skip(4) {
+                        let _ = std::fs::remove_file(old);
+                    }
+                }
                 anyhow::Ok(path)
             }
             .await;

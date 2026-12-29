@@ -758,8 +758,9 @@ fn list(app: &App, ui: &mut Ui, st: &mut State, acts: &mut Vec<Act>) {
     let look = app.look();
     let row = look.app.row_look.clone();
     let accent = app.accent_color();
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(&st.count).font(theme::semibold(15.0)).color(theme::text()));
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
+        ui.add(egui::Label::new(RichText::new(&st.count).font(theme::semibold(15.0)).color(theme::text())).truncate());
         if st.sort.iter().all(Option::is_some) {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if widgets::default_chip(ui, crate::tr!("comment-newest"), st.newest).clicked() {
@@ -774,13 +775,14 @@ fn list(app: &App, ui: &mut Ui, st: &mut State, acts: &mut Vec<Act>) {
     ui.add_space(10.0);
     egui::ScrollArea::vertical().id_salt(("np-comments", st.video.clone(), st.newest)).auto_shrink(false).show(ui, |ui| {
         composer(ui, st, signed_in, app.account_avatar.as_deref(), &row, acts);
+        let msg_w = (ui.available_width() - row.pad.max(8.0) * 2.0).max(40.0);
         if st.sorting.is_some() {
-            text_at(ui, ui.cursor().min + vec2(row.pad.max(8.0), 4.0), crate::tr!("comment-loading"), theme::regular(13.0), theme::text_dim(), 240.0);
+            text_at(ui, ui.cursor().min + vec2(row.pad.max(8.0), 4.0), crate::tr!("comment-loading"), theme::regular(13.0), theme::text_dim(), msg_w);
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
             return;
         }
         if st.root.is_empty() {
-            text_at(ui, ui.cursor().min + vec2(row.pad.max(8.0), 4.0), crate::tr!("comment-empty"), theme::regular(13.0), theme::text_dim(), 240.0);
+            text_at(ui, ui.cursor().min + vec2(row.pad.max(8.0), 4.0), crate::tr!("comment-empty"), theme::regular(13.0), theme::text_dim(), msg_w);
         }
         let mut state = RowState {
             gifs: &mut st.gifs,
@@ -836,11 +838,21 @@ fn field(ui: &mut Ui, rect: Rect, text: &mut String, hint: &str, salt: &str) -> 
 
 /// Pills in a row, right-aligned in `rect`: (label, primary, enabled). Which were clicked.
 fn pills(ui: &mut Ui, rect: Rect, list: &[(&str, bool, bool)]) -> Vec<bool> {
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::right_to_left(egui::Align::Center)));
-    child.spacing_mut().item_spacing.x = 8.0;
-    let mut clicked: Vec<bool> = list.iter().rev().map(|&(label, primary, on)| child.add_enabled_ui(on, |ui| widgets::pill(ui, label, None, primary)).inner.clicked()).collect();
-    clicked.reverse();
-    clicked
+    let need: f32 = list.iter().map(|&(label, _, _)| widgets::pill_width(ui, label, None)).sum::<f32>() + 8.0 * list.len().saturating_sub(1) as f32;
+    let layout = if need > rect.width() + 4.0 {
+        egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true)
+    } else {
+        egui::Layout::right_to_left(egui::Align::Center)
+    };
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(layout));
+    child.spacing_mut().item_spacing = vec2(8.0, 6.0);
+    if need > rect.width() + 4.0 {
+        list.iter().map(|&(label, primary, on)| child.add_enabled_ui(on, |ui| widgets::pill(ui, label, None, primary)).inner.clicked()).collect()
+    } else {
+        let mut clicked: Vec<bool> = list.iter().rev().map(|&(label, primary, on)| child.add_enabled_ui(on, |ui| widgets::pill(ui, label, None, primary)).inner.clicked()).collect();
+        clicked.reverse();
+        clicked
+    }
 }
 
 /// The box at the top: signed in, a field to comment in; signed out, a prompt to sign in.
@@ -858,10 +870,21 @@ fn composer(ui: &mut Ui, st: &mut State, signed_in: bool, photo: Option<&str>, r
     let x = avatar.right() + 12.0;
     let mut h = 40.0;
     if !signed_in {
-        text_at(ui, pos2(x, top + 11.0), crate::tr!("comment-sign-in"), theme::regular(14.0), theme::text(), right - x - 120.0);
-        let r = Rect::from_min_max(pos2(x, top + 1.0), pos2(right, top + 39.0));
-        if pills(ui, r, &[(crate::tr!("nav-sign-in"), true, true)])[0] {
-            acts.push(Act::SignIn);
+        let btn_w = widgets::pill_width(ui, crate::tr!("nav-sign-in"), None) + 8.0;
+        if right - x - btn_w < 80.0 {
+            let r_txt = text_at(ui, pos2(x, top + 11.0), crate::tr!("comment-sign-in"), theme::regular(14.0), theme::text(), (right - x).max(40.0));
+            let row2 = r_txt.bottom() + 8.0;
+            let r = Rect::from_min_max(pos2(x, row2), pos2(right, row2 + 38.0));
+            if pills(ui, r, &[(crate::tr!("nav-sign-in"), true, true)])[0] {
+                acts.push(Act::SignIn);
+            }
+            h = (row2 + 38.0 - top).max(40.0);
+        } else {
+            text_at(ui, pos2(x, top + 11.0), crate::tr!("comment-sign-in"), theme::regular(14.0), theme::text(), right - x - btn_w);
+            let r = Rect::from_min_max(pos2(x, top + 1.0), pos2(right, top + 39.0));
+            if pills(ui, r, &[(crate::tr!("nav-sign-in"), true, true)])[0] {
+                acts.push(Act::SignIn);
+            }
         }
     } else if st.create_params.is_some() {
         let f = Rect::from_min_max(pos2(x, top), pos2(right, top + 40.0));
@@ -938,7 +961,7 @@ fn comment_row(ui: &mut Ui, st: &mut RowState<'_>, c: &Comment, thread: &str, de
     let y = top + pad;
     let name_font = theme::semibold(13.0);
     let name_r = if c.creator {
-        let g = widgets::galley(ui, &c.author, name_font.clone(), theme::on_fill(theme::text_dim()), tw);
+        let g = widgets::galley(ui, &c.author, name_font.clone(), theme::on_fill(theme::text_dim()), (tw * 0.7 - 12.0).max(40.0));
         let pill = Rect::from_min_size(pos2(x, y - 1.0), vec2(g.size().x + 12.0, 20.0));
         ui.painter().rect_filled(pill, 10.0, theme::text_dim());
         ui.painter().galley(pill.min + vec2(6.0, (20.0 - g.size().y) / 2.0), g.clone(), Color32::BLACK);
@@ -947,7 +970,10 @@ fn comment_row(ui: &mut Ui, st: &mut RowState<'_>, c: &Comment, thread: &str, de
     } else {
         text_at(ui, pos2(x, y), &c.author, name_font, theme::text(), tw * 0.7)
     };
-    text_at(ui, pos2(name_r.right() + 6.0, y + 1.0), &c.published, theme::regular(12.0), theme::text_dim(), tw * 0.3);
+    let pub_w = ui.max_rect().right() - pad - (name_r.right() + 6.0);
+    if pub_w >= 10.0 {
+        text_at(ui, pos2(name_r.right() + 6.0, y + 1.0), &c.published, theme::regular(12.0), theme::text_dim(), pub_w);
+    }
     if !c.text.is_empty() {
         ui.painter().galley(pos2(x, y + 22.0), body.clone(), theme::text());
     }
@@ -1023,7 +1049,8 @@ fn thumb_fill(ui: &Ui, center: egui::Pos2, size: f32, color: Color32) {
 /// A clickable bit of text, white and semibold, on a soft pill when hovered. `true`: clicked.
 fn link(ui: &mut Ui, at: egui::Pos2, label: &str, glyph: Option<char>, salt: &str) -> bool {
     let gw = if glyph.is_some() { 20.0 } else { 0.0 };
-    let g = widgets::galley(ui, label, theme::semibold(12.5), Color32::PLACEHOLDER, 240.0);
+    let max_w = (ui.max_rect().right() - at.x - gw - 12.0).clamp(10.0, 240.0);
+    let g = widgets::galley(ui, label, theme::semibold(12.5), Color32::PLACEHOLDER, max_w);
     let r = Rect::from_min_size(at - vec2(6.0, 4.0), vec2(g.size().x + gw + 12.0, g.size().y + 8.0));
     let resp = widgets::named(ui.interact(r, ui.scope_id().with(salt), Sense::click()), label).on_hover_cursor(egui::CursorIcon::PointingHand);
     let k = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
@@ -1056,16 +1083,31 @@ fn reply_box(ui: &mut Ui, st: &mut RowState<'_>, c: &Comment, thread: &str, x: f
         }
         38.0 + 46.0
     } else {
-        text_at(ui, pos2(x, top + 11.0), crate::tr!("comment-sign-in-reply"), theme::regular(14.0), theme::text(), right - x - 200.0);
-        let r = Rect::from_min_max(pos2(x, top + 1.0), pos2(right, top + 39.0));
-        let b = pills(ui, r, &[(crate::tr!("ui-cancel"), false, true), (crate::tr!("nav-sign-in"), true, true)]);
-        if b[0] {
-            acts.push(Act::CancelReply);
+        let btns_w = widgets::pill_width(ui, crate::tr!("ui-cancel"), None) + widgets::pill_width(ui, crate::tr!("nav-sign-in"), None) + 16.0;
+        if right - x - btns_w < 80.0 {
+            let r_txt = text_at(ui, pos2(x, top + 11.0), crate::tr!("comment-sign-in-reply"), theme::regular(14.0), theme::text(), (right - x).max(40.0));
+            let row2 = r_txt.bottom() + 8.0;
+            let r = Rect::from_min_max(pos2(x, row2), pos2(right, row2 + 38.0));
+            let b = pills(ui, r, &[(crate::tr!("ui-cancel"), false, true), (crate::tr!("nav-sign-in"), true, true)]);
+            if b[0] {
+                acts.push(Act::CancelReply);
+            }
+            if b[1] {
+                acts.push(Act::SignIn);
+            }
+            (row2 + 38.0 - top).max(40.0)
+        } else {
+            text_at(ui, pos2(x, top + 11.0), crate::tr!("comment-sign-in-reply"), theme::regular(14.0), theme::text(), right - x - btns_w);
+            let r = Rect::from_min_max(pos2(x, top + 1.0), pos2(right, top + 39.0));
+            let b = pills(ui, r, &[(crate::tr!("ui-cancel"), false, true), (crate::tr!("nav-sign-in"), true, true)]);
+            if b[0] {
+                acts.push(Act::CancelReply);
+            }
+            if b[1] {
+                acts.push(Act::SignIn);
+            }
+            40.0
         }
-        if b[1] {
-            acts.push(Act::SignIn);
-        }
-        40.0
     };
     ui.allocate_rect(Rect::from_min_max(pos2(x, top), pos2(right, top + h + 12.0)), Sense::hover());
 }
@@ -1074,10 +1116,11 @@ fn reply_box(ui: &mut Ui, st: &mut RowState<'_>, c: &Comment, thread: &str, x: f
 fn more_row(ui: &mut Ui, st: &RowState<'_>, token: &str, label: &str, depth: u8, row: &crate::preset::RowLook, acts: &mut Vec<Act>) {
     let pad = row.pad.max(8.0);
     let x = ui.max_rect().left() + INDENT * f32::from(depth.min(2)) + pad;
+    let avail = (ui.max_rect().right() - pad - x).max(20.0);
     let top = ui.cursor().top();
     if st.pending.contains(token) {
         let what = if depth == 0 { crate::tr!("comment-loading") } else { crate::tr!("comment-loading-replies") };
-        text_at(ui, pos2(x, top + 8.0), what, theme::regular(12.5), theme::text_dim(), 240.0);
+        text_at(ui, pos2(x, top + 8.0), what, theme::regular(12.5), theme::text_dim(), avail.min(240.0));
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
     } else if st.failed.contains(token) {
         if link(ui, pos2(x, top + 8.0), crate::tr!("comment-retry"), None, &format!("retry-{token}")) {
@@ -1086,7 +1129,7 @@ fn more_row(ui: &mut Ui, st: &RowState<'_>, token: &str, label: &str, depth: u8,
     } else if link(ui, pos2(x, top + 8.0), if label.is_empty() { crate::tr!("comment-more-replies") } else { label }, Some(theme::icon::CHEVRON_DOWN), &format!("more-{token}")) {
         acts.push(Act::Fetch(token.to_owned()));
     }
-    ui.allocate_rect(Rect::from_min_size(pos2(x, top), vec2(200.0, 34.0)), Sense::hover());
+    ui.allocate_rect(Rect::from_min_size(pos2(x, top), vec2(avail.min(200.0), 34.0)), Sense::hover());
 }
 
 #[cfg(test)]

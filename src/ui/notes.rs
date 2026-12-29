@@ -295,6 +295,7 @@ pub fn dialog(app: &mut App, ctx: &egui::Context) {
                 let label = if available.is_some() { crate::tr!("window-update-available") } else if ready { crate::tr!("window-update-ready") } else { crate::tr!("settings-whats-new") };
                 let mut j = LayoutJob::default();
                 j.append(&crate::i18n::upper(label), 0.0, TextFormat { font_id: theme::semibold(12.0), color: theme::text_dim(), extra_letter_spacing: 1.0, ..Default::default() });
+                j.wrap.max_width = ui.available_width().max(40.0);
                 ui.label(j);
             });
             ui.add_space(8.0);
@@ -319,10 +320,10 @@ pub fn dialog(app: &mut App, ctx: &egui::Context) {
                 match &body {
                     Some(md) => show(ui, &parse(md), 14.0),
                     None => {
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             widgets::loader(ui);
                             ui.add_space(8.0);
-                            ui.label(egui::RichText::new(crate::tr!("window-loading-notes")).color(theme::text_dim()));
+                            ui.add(egui::Label::new(egui::RichText::new(crate::tr!("window-loading-notes")).color(theme::text_dim())).wrap());
                         });
                     }
                 }
@@ -332,32 +333,70 @@ pub fn dialog(app: &mut App, ctx: &egui::Context) {
         });
         hline(ui);
         egui::Frame::new().inner_margin(Margin { left: 28, right: 28, top: 16, bottom: 16 }).show(ui, |ui| {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 10.0;
-                if let Some(url) = &deb_url {
-                    if widgets::pill(ui, crate::tr!("settings-download"), None, true).clicked() {
-                        ui.ctx().open_url(egui::OpenUrl::new_tab(url));
-                        close = true;
+            let need = if deb_url.is_some() {
+                widgets::pill_width(ui, crate::tr!("settings-download"), None) + widgets::pill_width(ui, crate::tr!("window-later"), None) + 10.0
+            } else if available.is_some() {
+                widgets::pill_width(ui, crate::tr!("ui-close"), None)
+            } else if ready {
+                widgets::pill_width(ui, crate::tr!("settings-restart-to-update"), None) + widgets::pill_width(ui, crate::tr!("window-later"), None) + 10.0
+            } else {
+                widgets::pill_width(ui, crate::tr!("ui-close"), None)
+            };
+            if need > ui.available_width() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                    if let Some(url) = &deb_url {
+                        if widgets::pill(ui, crate::tr!("settings-download"), None, true).clicked() {
+                            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                            close = true;
+                        }
+                        if widgets::pill(ui, crate::tr!("window-later"), None, false).clicked() {
+                            close = true;
+                            dismiss_update = true;
+                        }
+                    } else if available.is_some() {
+                        if widgets::pill(ui, crate::tr!("ui-close"), None, true).clicked() {
+                            close = true;
+                            dismiss_update = true;
+                        }
+                    } else if ready {
+                        restart = widgets::pill(ui, crate::tr!("settings-restart-to-update"), None, true).clicked();
+                        if widgets::pill(ui, crate::tr!("window-later"), None, false).clicked() {
+                            close = true;
+                            dismiss_update = true;
+                        }
+                    } else {
+                        close = widgets::pill(ui, crate::tr!("ui-close"), None, true).clicked();
                     }
-                    if widgets::pill(ui, crate::tr!("window-later"), None, false).clicked() {
-                        close = true;
-                        dismiss_update = true;
+                });
+            } else {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 10.0;
+                    if let Some(url) = &deb_url {
+                        if widgets::pill(ui, crate::tr!("settings-download"), None, true).clicked() {
+                            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                            close = true;
+                        }
+                        if widgets::pill(ui, crate::tr!("window-later"), None, false).clicked() {
+                            close = true;
+                            dismiss_update = true;
+                        }
+                    } else if available.is_some() {
+                        if widgets::pill(ui, crate::tr!("ui-close"), None, true).clicked() {
+                            close = true;
+                            dismiss_update = true;
+                        }
+                    } else if ready {
+                        restart = widgets::pill(ui, crate::tr!("settings-restart-to-update"), None, true).clicked();
+                        if widgets::pill(ui, crate::tr!("window-later"), None, false).clicked() {
+                            close = true;
+                            dismiss_update = true;
+                        }
+                    } else {
+                        close = widgets::pill(ui, crate::tr!("ui-close"), None, true).clicked();
                     }
-                } else if available.is_some() {
-                    if widgets::pill(ui, crate::tr!("ui-close"), None, true).clicked() {
-                        close = true;
-                        dismiss_update = true;
-                    }
-                } else if ready {
-                    restart = widgets::pill(ui, crate::tr!("settings-restart-to-update"), None, true).clicked();
-                    if widgets::pill(ui, crate::tr!("window-later"), None, false).clicked() {
-                        close = true;
-                        dismiss_update = true;
-                    }
-                } else {
-                    close = widgets::pill(ui, crate::tr!("ui-close"), None, true).clicked();
-                }
-            });
+                });
+            }
         });
     });
     if dismiss_update {
@@ -387,7 +426,10 @@ pub fn card(app: &mut App, ctx: &egui::Context) {
         return;
     }
     let screen = ctx.content_rect();
-    let at = egui::pos2(screen.right() - 24.0, screen.bottom() - app.bar_height() - 20.0);
+    let margin = 24.0_f32.min((screen.width() * 0.05).max(8.0));
+    let outer_w = (screen.width() - 2.0 * margin).clamp(200.0, 360.0);
+    let inner_w = (outer_w - 30.0).clamp(170.0, 330.0);
+    let at = egui::pos2(screen.right() - margin, screen.bottom() - app.bar_height() - 20.0);
     let t = theme::anim_bool(ctx, "whats-new-in", true, 0.35);
     // A see-through dialog fill needs its frost here too.
     widgets::modal_extras(ctx, egui::Id::unique("whats-new"));
@@ -399,14 +441,15 @@ pub fn card(app: &mut App, ctx: &egui::Context) {
         .show(ctx, |ui| {
             ui.multiply_opacity(t);
             surface().inner_margin(Margin { left: 18, right: 12, top: 14, bottom: 16 }).show(ui, |ui| {
-                ui.set_width(330.0);
+                ui.set_width(inner_w);
                 ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                 ui.horizontal_top(|ui| {
                     ui.vertical(|ui| {
+                        ui.set_max_width((inner_w - 34.0).max(80.0));
                         ui.add_space(4.0);
-                        ui.label(egui::RichText::new(crate::tr!("window-updated", version = version.as_str())).font(theme::semibold(15.0)).color(theme::text()));
+                        ui.add(egui::Label::new(egui::RichText::new(crate::tr!("window-updated", version = version.as_str())).font(theme::semibold(15.0)).color(theme::text())).wrap());
                         ui.add_space(3.0);
-                        ui.label(egui::RichText::new(crate::tr!("window-what-changed")).font(theme::regular(13.0)).color(theme::text_dim()));
+                        ui.add(egui::Label::new(egui::RichText::new(crate::tr!("window-what-changed")).font(theme::regular(13.0)).color(theme::text_dim())).wrap());
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
                         dismiss = widgets::icon_button(ui, icon::X, 16.0, crate::tr!("window-dismiss"), false).clicked();
@@ -417,22 +460,23 @@ pub fn card(app: &mut App, ctx: &egui::Context) {
                 if more > 0 {
                     lines.push(crate::tr!("window-more-changes", count = more));
                 }
+                let line_w = (inner_w - 12.0).max(100.0);
                 for (i, l) in lines.iter().enumerate() {
                     let faint = more > 0 && i == lines.len() - 1;
                     let color = if faint { theme::text_dim() } else { body_color() };
                     let mut j = LayoutJob::single_section(l.clone(), TextFormat { font_id: theme::regular(13.5), color, ..Default::default() });
-                    j.wrap.max_width = 300.0;
+                    j.wrap.max_width = (line_w - 18.0).max(60.0);
                     j.wrap.max_rows = 1;
                     let g = ui.fonts_mut(|f| f.layout_job(j));
-                    let (rect, _) = ui.allocate_exact_size(vec2(318.0, 22.0), egui::Sense::hover());
+                    let (rect, _) = ui.allocate_exact_size(vec2(line_w, 22.0), egui::Sense::hover());
                     if !faint {
                         ui.painter().circle_filled(egui::pos2(rect.left() + 5.0, rect.center().y), 2.2, color);
                     }
                     ui.painter().galley(egui::pos2(rect.left() + 16.0, rect.center().y - g.size().y / 2.0), g, color);
                 }
                 ui.add_space(12.0);
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
                     all = widgets::pill(ui, crate::tr!("window-all-notes"), None, true).clicked();
                     dismiss |= widgets::pill(ui, crate::tr!("window-got-it"), None, false).clicked();
                 });

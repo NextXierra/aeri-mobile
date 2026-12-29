@@ -602,6 +602,9 @@ pub fn sidebar_w(app: &App, ctx: &egui::Context) -> f32 {
     let q = theme::anim_bool(ctx, "queue-drawer", app.queue_open && !app.np_open, 0.25).min(1.0);
     let queue = if window >= 1000.0 { QUEUE_W.0 * q } else { 0.0 };
     let theme = app.look().app.nav_item.width.unwrap_or(SIDEBAR_W);
+    if window < 760.0 {
+        return fitted_sidebar_w(dragged_w(app), theme, (window - 120.0).max(rail_w(app))).min((window - 120.0).max(rail_w(app)));
+    }
     fitted_sidebar_w(dragged_w(app), theme, window - QUEUE_PAGE_MIN - queue)
 }
 
@@ -1258,8 +1261,7 @@ fn search_box_layout(
     let (narrowest, max_px) = width_range;
     let widest = max_px.max(narrowest);
     if !centered {
-        let avail = (row.max - left_edge).max(0.0);
-        return (0.0, (avail - reserve).clamp(narrowest, widest));
+        return (0.0, (row.max - left_edge - reserve).clamp(narrowest, widest));
     }
     let span_max = capsule_px.map_or(row.max, |max| (row.min + max).min(row.max));
     let right_limit = capsule_px.map_or(row.max - reserve, |max| (row.max - reserve).min(row.min + max - 16.0));
@@ -1300,12 +1302,13 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
     let glass = app.look().app.glass.top_bar.filter(|_| !theme::light() && flat.is_none());
     // The page runs under the row only with working glass; without it, it starts below.
     let under = glass.filter(|_| crate::shader::glass_ready());
+    let mobile = super::mobile_portrait(ui.ctx());
     if tb.capsule_px.is_none() && (tb.band.is_some() || under.is_some()) && !theme::light() {
         let shade = |a: f32| flat.map_or_else(|| theme::shade(a), |c| theme::with_alpha(c, a));
         let r = ui.max_rect();
         let screen = ui.ctx().content_rect();
         let [a, px] = tb.band.unwrap_or([0.0, search_h + 34.0]);
-        let band = Rect::from_min_max(pos2(r.left() - 28.0, screen.top()), pos2(r.right(), r.top() + px));
+        let band = Rect::from_min_max(pos2(r.left() - if mobile { 14.0 } else { 28.0 }, screen.top()), pos2(r.right(), r.top() + px));
         let scrolled = (app.page_scrolled / 40.0).clamp(0.0, 1.0);
         let on = if tb.band_on_scroll { scrolled } else { 1.0 };
         // The band takes the pointer from what's scrolled under it.
@@ -1371,25 +1374,40 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
         }
         #[cfg(target_os = "macos")]
         ui.add_space((36.0 + ui.spacing().item_spacing.x) * sidebar_collapse(app, ui.ctx()));
-        let back = icon_button(ui, icon::CHEVRON_LEFT, 20.0, crate::tr!("nav-back"), false);
-        if back.clicked() {
-            app.nav_back(ui.ctx());
-        }
-        if icon_button(ui, icon::CHEVRON_RIGHT, 20.0, crate::tr!("nav-forward"), false).clicked() {
-            app.nav_forward();
-        }
-        if refresh_button(ui).clicked() {
+        let back_rect = if !mobile {
+            let back = icon_button(ui, icon::CHEVRON_LEFT, 20.0, crate::tr!("nav-back"), false);
+            if back.clicked() {
+                app.nav_back(ui.ctx());
+            }
+            if icon_button(ui, icon::CHEVRON_RIGHT, 20.0, crate::tr!("nav-forward"), false).clicked() {
+                app.nav_forward();
+            }
+            Some(back.rect)
+        } else {
+            None
+        };
+        let refresh = refresh_button(ui);
+        if refresh.clicked() {
             app.refresh();
         }
+        let back_rect = back_rect.unwrap_or(refresh.rect);
         if show_logo && cfg!(target_os = "macos") {
             brand(app, ui);
         }
-        ui.add_space(12.0);
+        ui.add_space(if mobile { 6.0 } else { 12.0 });
 
         // Room for the account button, and the window buttons when they're over this row;
         // in a narrow window the box gives way rather than run under them.
-        let reserve = if in_notch { 0.0 } else { 50.0 } + super::titlebar::right_gap(ui.ctx(), ui.max_rect(), 20.0);
-        let narrowest = if super::titlebar::custom() { 120.0 } else { 240.0 };
+        let end_gap = if mobile { 14.0 } else { 20.0 };
+        let loading_w = if app.loading { 36.0 } else { 0.0 };
+        let reserve = (if mobile { 94.0 } else if in_notch { 0.0 } else { 50.0 }) + loading_w + super::titlebar::right_gap(ui.ctx(), ui.max_rect(), end_gap);
+        let narrowest = if ui.max_rect().width() < 500.0 {
+            72.0_f32.min((ui.max_rect().right() - ui.cursor().left() - reserve).max(0.0))
+        } else if super::titlebar::custom() {
+            120.0
+        } else {
+            240.0
+        };
         let sl = &app.look().app.search_look;
         let (lead, width) = search_box_layout(
             ui.max_rect().x_range(),
@@ -1454,7 +1472,7 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
         let search_icon = if sl.accent_icon { app.accent_color() } else { theme::text_dim() };
         icon_at(ui, pos2(rect.left() + 22.0, rect.center().y), icon::SEARCH, 17.0, search_icon);
         let clearable = !app.search_text.is_empty();
-        let inner = Rect::from_min_max(pos2(rect.left() + 42.0, rect.top() + 4.0), pos2(rect.right() - if clearable { 78.0 } else { 46.0 }, rect.bottom() - 4.0));
+        let inner = Rect::from_min_max(pos2(rect.left() + 42.0, rect.top() + 4.0), pos2((rect.right() - if clearable { 78.0 } else { 46.0 }).max(rect.left() + 42.0), rect.bottom() - 4.0));
         // Up and Down walk the suggestions (past either end back to what was typed). Taken
         // before the box sees them, where they'd move the caret. Only bare arrows (Shift
         // selects text), and only suggestions for what's typed now, not ones still being replaced.
@@ -1560,17 +1578,29 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
         }
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.add_space(super::titlebar::right_gap(ui.ctx(), ui.max_rect(), 20.0));
+            ui.add_space(super::titlebar::right_gap(ui.ctx(), ui.max_rect(), end_gap));
             if !in_notch {
                 let (r, resp) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::click());
                 account_button(app, ui, r, resp, 18.0);
+                if mobile {
+                    ui.add_space(6.0);
+                    let sr = icon_button(ui, icon::SETTINGS, 20.0, crate::tr!("settings-title"), app.settings_open);
+                    if sr.clicked() {
+                        if app.settings_open {
+                            app.settings_open = false;
+                        } else {
+                            app.settings_page = false;
+                            app.actions.push(Action::Go(Page::Settings));
+                        }
+                    }
+                }
             }
             if app.loading {
                 ui.add_space(10.0);
                 widgets::loader(ui);
             }
         });
-        back.rect
+        back_rect
     }).inner
 }
 
@@ -1611,14 +1641,18 @@ pub fn suggestions(app: &mut App, ctx: &egui::Context) {
     let sl = &app.look().app.search_look;
     // Attached, or sliding in from a little above.
     let gap = if sl.attached { 0.0 } else { 6.0 - 6.0 * (1.0 - t) };
+    let screen = ctx.content_rect().shrink2(vec2(10.0, 0.0));
+    let drop_w = rect.width().min(screen.width()).max(180.0_f32.min(screen.width()));
+    let drop_x = rect.left().clamp(screen.left(), (screen.right() - drop_w).max(screen.left()));
+    let drop_pos = pos2(drop_x, rect.bottom() + gap);
     if sl.drop_grow && t < 1.0 {
         // Grows down from the box, about its top edge.
-        let top = rect.left_bottom().to_vec2() + vec2(0.0, gap);
+        let top = drop_pos.to_vec2();
         ctx.set_transform_layer(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("suggestions")), egui::emath::TSTransform::from_translation(top) * egui::emath::TSTransform::from_scaling(0.85 + 0.15 * t) * egui::emath::TSTransform::from_translation(-top));
     }
     egui::Area::new(egui::Id::unique("suggestions"))
         .order(egui::Order::Foreground)
-        .fixed_pos(rect.left_bottom() + vec2(0.0, gap))
+        .fixed_pos(drop_pos)
         // Never pushed up over the box to stay in the window: its height is capped below.
         .constrain(false)
         .show(ctx, |ui| {
@@ -1637,7 +1671,7 @@ pub fn suggestions(app: &mut App, ctx: &egui::Context) {
                 .inner_margin(6)
                 .shadow(if frosted { ui.style().visuals.popup_shadow } else { egui::epaint::Shadow { offset: [0, 10], blur: 30, spread: 0, color: theme::shade(0.5) } })
                 .show(ui, |ui| {
-                    ui.set_width(rect.width() - 12.0);
+                    ui.set_width((drop_w - 12.0).max(0.0));
                     if !ui.input(|i| i.pointer.any_down() || i.pointer.any_released()) {
                         app.forget_held = false;
                     }
@@ -3325,6 +3359,441 @@ pub(super) fn volume_slider(app: &mut App, ui: &mut Ui, slider: Rect, salt: &str
     }
 }
 
+// ------------------------------------------------------------------ mobile portrait shell
+
+pub const MOBILE_NAV_H: f32 = 58.0;
+pub const MOBILE_MINI_BAR_H: f32 = 68.0;
+pub const MOBILE_NP_BAR_H: f32 = 168.0;
+
+/// Bottom navigation bar replacing the left sidebar on Android portrait phones.
+pub fn mobile_bottom_nav(app: &mut App, ui: &mut Ui) {
+    let full = ui.max_rect();
+    let accent = app.accent_color();
+    let p = app.page.clone();
+    let settings_open = app.settings_open;
+    let jam_label = match app.jam.member_count() {
+        n if app.jam.active() && n > 0 => crate::tr!("jam-listening-count", count = n),
+        _ => crate::tr!("nav-listen-together").to_owned(),
+    };
+    let tabs: [(char, &str, Page, bool); 5] = [
+        (icon::HOUSE, crate::tr!("settings-home"), Page::Home, matches!(p, Page::Home | Page::ListenAgain(_))),
+        (icon::COMPASS, crate::tr!("nav-explore"), Page::Explore, matches!(p, Page::Explore | Page::NewReleases | Page::Mood(_))),
+        (icon::LIBRARY, crate::tr!("nav-library"), Page::Library(LibTab::Playlists), matches!(p, Page::Library(_))),
+        (icon::USERS, &jam_label, Page::Jam, p == Page::Jam),
+        (icon::CHART, crate::tr!("nav-recap"), Page::Recap, p == Page::Recap),
+    ];
+    let col_w = full.width() / tabs.len() as f32;
+    let mut go_to = None;
+    for (i, (glyph, label, page, is_page)) in tabs.into_iter().enumerate() {
+        let rect = Rect::from_min_size(pos2(full.left() + col_w * i as f32, full.top()), vec2(col_w, full.height()));
+        let resp = named(ui.interact(rect, ui.scope_id().with(("mobile-tab", i)), Sense::click()), label);
+        let selected = is_page && !settings_open;
+        let s = theme::anim_bool(ui.ctx(), resp.id.with("s"), selected, 0.18);
+        let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered() || resp.is_pointer_button_down_on(), 0.12);
+        let icon_center = pos2(rect.center().x, rect.top() + 20.0);
+        if s > 0.01 || h > 0.01 {
+            let pill = Rect::from_center_size(icon_center, vec2(48.0, 26.0));
+            let fill = theme::with_alpha(accent, 0.16 * s).lerp_to_gamma(theme::glass(0.08), h * (1.0 - s));
+            ui.painter().rect_filled(pill, 13.0, fill);
+        }
+        let fg = theme::lerp_color(theme::text_dim(), if selected { accent } else { theme::text() }, (s + h * 0.6).min(1.0));
+        icon_at(ui, icon_center, glyph, 20.0, fg);
+        let font = if selected { theme::semibold(10.5) } else { theme::regular(10.5) };
+        let g = widgets::galley_based(ui, label, font, Color32::PLACEHOLDER, (col_w - 6.0).max(20.0), widgets::ui_base());
+        ui.painter().galley(pos2(rect.center().x - g.size().x / 2.0, rect.top() + 36.0), g, fg);
+        if resp.clicked() {
+            go_to = Some(page);
+        }
+    }
+    if let Some(page) = go_to {
+        app.settings_open = false;
+        app.actions.push(Action::Go(page));
+    }
+}
+
+/// Floating Spotify-style mini player card drawn directly above the bottom nav bar.
+pub fn mobile_mini_bar(app: &mut App, ui: &mut Ui, now: f64) {
+    let Some(track) = app.current().cloned() else { return };
+    let look = app.look();
+    let card = ui.max_rect().shrink2(vec2(10.0, 5.0));
+    let radius = 12.0;
+    widgets::soft_shadow(ui, card, radius, 14.0, 0.32);
+    let fill = bar_fill(flat_bar_color(app), look, (look.app.bar_alpha + 0.14).clamp(0.84, 0.96));
+    ui.painter().rect_filled(card, radius, fill);
+    ui.painter().rect_stroke(card, radius, egui::Stroke::new(1.0, theme::glass(0.10)), egui::StrokeKind::Inside);
+
+    let bar_space = ui.interact(card, ui.scope_id().with("mobile-mini-np"), Sense::click());
+    super::bar_swipe::swipe(app, ui.ctx(), card, "bar", None);
+
+    let heard = app.playing_track().cloned().unwrap_or_else(|| track.clone());
+    let liked = app.heard_liked();
+    let remove = app.queue.current_entry().and_then(|e| e.row.clone()).filter(|r| app.own_row(r).is_some()).map(widgets::PlaylistRemove::Queued);
+    widgets::context_popup(&bar_space).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| bar_song_menu(app, ui, &heard, liked, remove.as_ref()));
+
+    // Progress hairline along the bottom inner edge of the floating card.
+    let status = app.audio.status.clone();
+    let live = app.is_live();
+    let total = if live {
+        0.0
+    } else {
+        status.duration().map(|d| d.as_secs_f32()).or(track.duration.map(|d| d as f32)).unwrap_or(0.0)
+    };
+    let pos = app.seek_drag.unwrap_or(status.position_smooth().as_secs_f32()).min(total.max(0.0));
+    let frac = if total > 0.0 { (pos / total).clamp(0.0, 1.0) } else { 0.0 };
+    let progress_color = crate::preset::paint(&look.chrome.progress_color, app.accent_color());
+    let progress_color = if look.chrome.progress_color == "white" { theme::text() } else { progress_color };
+    let progress_track = theme::over(theme::glass(look.chrome.progress_track), theme::bg());
+    let progress_color = if theme::light() { theme::deepen(progress_color, progress_track, 3.0) } else { progress_color };
+    let p_rect = Rect::from_min_max(pos2(card.left() + 10.0, card.bottom() - 2.5), pos2(card.right() - 10.0, card.bottom() - 0.5));
+    ui.painter().rect_filled(p_rect, 1.0, theme::glass(0.14));
+    if frac > 0.0 {
+        let filled = p_rect.with_max_x(p_rect.left() + p_rect.width() * frac);
+        ui.painter().rect_filled(filled, 1.0, progress_color);
+    }
+
+    // Cover art on the left.
+    let art_side = (card.height() - 16.0).clamp(36.0, 44.0);
+    let art = Rect::from_center_size(pos2(card.left() + 8.0 + art_side / 2.0, card.center().y - 1.0), Vec2::splat(art_side));
+    let px = (art.width() * ui.ctx().pixels_per_point()) as u32;
+    super::cover_fade::show(ui, "mobile-mini", &track, |ui, t| widgets::paint_song_cover_shown(ui, art, t, 6.0, px));
+
+    // Right actions: Like + Play/Pause.
+    let mut button_hit = false;
+    let play_r = Rect::from_center_size(pos2(card.right() - 26.0, card.center().y - 1.0), Vec2::splat(40.0));
+    let like_r = Rect::from_center_size(pos2(play_r.left() - 22.0, card.center().y - 1.0), Vec2::splat(40.0));
+
+    let playing = app.playing();
+    let presp = named(ui.interact(play_r, ui.scope_id().with("mobile-mini-play"), Sense::click()), if playing { crate::tr!("ui-pause") } else { crate::tr!("ui-play") });
+    let ph = theme::anim_bool(ui.ctx(), presp.id.with("h"), presp.hovered() || presp.is_pointer_button_down_on(), 0.12);
+    if ph > 0.0 {
+        ui.painter().circle_filled(play_r.center(), 18.0, theme::glass(0.10 * ph));
+    }
+    let morph = theme::anim_bool(ui.ctx(), "mobile-play-morph", playing || app.buffering, 0.18);
+    if app.buffering {
+        let a = now as f32 * 6.0;
+        ui.painter().add(egui::Shape::Path(egui::epaint::PathShape::line(
+            (0..16).map(|i| {
+                let ang = a + i as f32 * 0.25;
+                play_r.center() + vec2(ang.cos(), ang.sin()) * 8.0
+            }).collect(),
+            egui::epaint::PathStroke::new(2.2, theme::text()),
+        )));
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+    } else if morph > 0.5 {
+        widgets::pause_bars(ui, play_r.center(), 7.5 * (2.0 * morph - 1.0).max(0.4), theme::text());
+    } else {
+        widgets::play_triangle(ui, play_r.center(), 8.0 * (1.0 - 2.0 * morph).max(0.4), theme::text());
+    }
+    if presp.clicked() {
+        button_hit = true;
+        app.toggle();
+    }
+
+    let lresp = ui.interact(like_r, ui.scope_id().with(("mobile-mini-like", &heard.id, app.generation)), Sense::click());
+    let like_name = if liked { crate::tr!("ui-unlike") } else { crate::tr!("ui-like") };
+    let lresp = named(lresp, like_name);
+    let gesture = super::ratings::like_gesture(ui, &lresp, (), liked, None);
+    let pop = theme::anim_bool(ui.ctx(), ("mobile-mini-liked", &heard.id), liked, 0.25);
+    let lh = theme::anim_bool(ui.ctx(), lresp.id.with("h"), lresp.hovered() || lresp.is_pointer_button_down_on(), 0.12);
+    if lh > 0.0 {
+        ui.painter().circle_filled(like_r.center(), 18.0, theme::glass(0.10 * lh));
+    }
+    let outline = theme::lerp_color(theme::text_dim(), theme::RED, pop);
+    super::ratings::unlike_heart(ui, like_r.center(), 18.5 * (1.0 + 0.22 * (pop * std::f32::consts::PI).sin()), pop, outline, theme::RED, gesture.progress);
+    if gesture.hint {
+        super::ratings::unlike_hint(ui, &lresp);
+    }
+    if gesture.activate {
+        button_hit = true;
+        if let Some(action) = app.heard_like_action(!liked) {
+            app.actions.push(action);
+        }
+    } else if lresp.clicked() || lresp.is_pointer_button_down_on() {
+        button_hit = true;
+    }
+
+    // Center title and artist filling all remaining space cleanly.
+    let text_x = art.right() + 10.0;
+    let text_w = (like_r.left() - 6.0 - text_x).max(20.0);
+    let cy = card.center().y - 1.0;
+    widgets::title_at_elided(ui, pos2(text_x, cy - 17.0), &track.title, track.explicit, theme::semibold(14.0), theme::text(), text_w);
+    widgets::text_at_elided(ui, pos2(text_x, cy + 2.0), &track.artist_line(), theme::regular(12.0), theme::text_dim(), text_w);
+
+    if bar_space.clicked() && !button_hit {
+        app.actions.push(Action::OpenNowPlaying(true));
+    }
+}
+
+/// Two-tier mobile playback controls rendered at the bottom of Now Playing in portrait mode.
+pub fn mobile_np_bar(app: &mut App, ui: &mut Ui, now: f64) {
+    let Some(track) = app.current().cloned() else { return };
+    let look = app.look();
+    let chrome = &look.chrome;
+    let accent = app.accent_color();
+    let row = ui.max_rect().shrink2(vec2(20.0, 0.0));
+
+    // Tier 1: Seekbar + timestamps.
+    let status = app.audio.status.clone();
+    let live = app.is_live();
+    let total = if live {
+        0.0
+    } else {
+        status.duration().map(|d| d.as_secs_f32()).or(track.duration.map(|d| d as f32)).unwrap_or(0.0)
+    };
+    let pos = app.seek_drag.unwrap_or(status.position_smooth().as_secs_f32()).min(total.max(0.0));
+    let frac = if total > 0.0 { (pos / total).clamp(0.0, 1.0) } else { 0.0 };
+
+    let line_y = row.top() + 16.0;
+    let hit = Rect::from_min_max(pos2(row.left(), row.top() + 2.0), pos2(row.right(), row.top() + 30.0));
+    let sresp = ui.interact(hit, ui.scope_id().with("mobile-np-seek"), Sense::click_and_drag());
+    sresp.widget_info(|| egui::WidgetInfo::slider(total > 0.0, pos as f64, crate::tr!("ui-seek")));
+    let dragging = sresp.dragged_by(egui::PointerButton::Primary);
+    let thick = if dragging { 6.0 } else { 4.0 };
+    let line = Rect::from_x_y_ranges(row.x_range(), line_y - thick / 2.0..=line_y + thick / 2.0);
+    let progress_color = crate::preset::paint(&chrome.progress_color, accent);
+    let progress_color = if chrome.progress_color == "white" { theme::text() } else { progress_color };
+    ui.painter().rect_filled(line, thick / 2.0, theme::glass(0.22));
+    if frac > 0.0 {
+        let filled = line.with_max_x(line.left() + line.width() * frac);
+        ui.painter().rect_filled(filled, thick / 2.0, progress_color);
+    }
+    if total > 0.0 {
+        let kx = line.left() + line.width() * frac;
+        ui.painter().circle_filled(pos2(kx, line_y), if dragging { 8.5 } else { 6.0 }, progress_color);
+    }
+    if total > 0.0
+        && let Some(p) = sresp.interact_pointer_pos()
+    {
+        let t = ((p.x - line.left()) / line.width()).clamp(0.0, 1.0) * total;
+        if dragging {
+            app.seek_drag = Some(t);
+        }
+        if sresp.drag_stopped_by(egui::PointerButton::Primary) || sresp.clicked() {
+            app.seek_drag = None;
+            app.actions.push(Action::Seek(t));
+        }
+    }
+    let was_id = ui.scope_id().with("mobile-np-seek-was");
+    if ui.ctx().data_mut(|d| std::mem::replace(d.get_temp_mut_or_default::<bool>(was_id), dragging))
+        && !dragging
+        && let Some(t) = app.seek_drag.take()
+    {
+        app.actions.push(Action::Seek(t));
+    }
+
+    let time_font = theme::regular(11.5);
+    let time_c = [theme::text_dim(), theme::text()];
+    let time_y = line_y + 13.0;
+    if live {
+        widgets::live_badge_at(ui, pos2(row.right(), time_y + 6.0), Align2::RIGHT_CENTER, time_font.clone(), time_c[0]);
+    } else if total > 0.0 {
+        let lg = widgets::time_galley(ui, &fmt_time(pos as u32), time_font.clone(), time_c[0]);
+        ui.painter().galley(pos2(row.left(), time_y), lg, time_c[0]);
+        let rg = widgets::time_galley(ui, &super::fmt_running(pos, total, app.time_left), time_font.clone(), time_c[0]);
+        let max_w = widgets::time_galley(ui, &super::fmt_running(0.0, total, true), time_font, time_c[0]).size().x;
+        let at = pos2(row.right() - rg.size().x, time_y);
+        let rhit = Rect::from_x_y_ranges(row.right() - max_w.max(rg.size().x) - 6.0..=row.right(), time_y - 4.0..=time_y + rg.size().y + 4.0);
+        widgets::time_toggle(ui, rhit, at, rg, time_c, &mut app.time_left);
+    }
+
+    // Tier 2: Main 5-button transport row (Shuffle · Prev · Play/Pause · Next · Repeat).
+    let trans_y = row.top() + 80.0;
+    let x0 = row.left() + 20.0;
+    let x4 = row.right() - 20.0;
+    let slot_x = |i: usize| egui::lerp(x0..=x4, i as f32 / 4.0);
+    let dot_y = trans_y + 24.0;
+
+    // Shuffle
+    let smart_ok = app.smart_shuffle_enabled && !app.phone_plays();
+    let mode = if app.queue.shuffled() {
+        if smart_ok && app.smart_shuffle { super::ShuffleState::Smart } else { super::ShuffleState::On }
+    } else {
+        super::ShuffleState::Off
+    };
+    let sh_active = mode != super::ShuffleState::Off;
+    let sh_tip = match (mode, smart_ok) {
+        (super::ShuffleState::Off, _) => crate::tr!("settings-shuffle-tip-off"),
+        (super::ShuffleState::On, true) => crate::tr!("settings-shuffle-tip-on-smart"),
+        (super::ShuffleState::On, false) => crate::tr!("settings-shuffle-tip-on"),
+        (super::ShuffleState::Smart, _) => crate::tr!("settings-shuffle-tip-smart"),
+    };
+    let sh_r = Rect::from_center_size(pos2(slot_x(0), trans_y), Vec2::splat(44.0));
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(sh_r));
+    let sh_resp = if mode == super::ShuffleState::Smart {
+        let resp = named(child.interact(sh_r, ui.scope_id().with("mobile-np-smart-shuffle"), Sense::click()), sh_tip);
+        super::vector::lucide(&child, super::vector::SMART_SHUFFLE, sh_r.center(), 20.0, accent);
+        resp
+    } else {
+        icon_button(&mut child, icon::SHUFFLE, 20.0, sh_tip, sh_active)
+    };
+    if sh_active {
+        ui.painter().circle_filled(pos2(sh_r.center().x, dot_y), 2.0, accent);
+    }
+    if sh_resp.clicked() {
+        let next = match (mode, smart_ok) {
+            (super::ShuffleState::Off, _) => super::ShuffleState::On,
+            (super::ShuffleState::On, true) => super::ShuffleState::Smart,
+            (super::ShuffleState::On, false) | (super::ShuffleState::Smart, _) => super::ShuffleState::Off,
+        };
+        app.actions.push(Action::SetShuffleMode(next));
+    }
+
+    // Prev
+    let prev_r = Rect::from_center_size(pos2(slot_x(1), trans_y), Vec2::splat(48.0));
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(prev_r));
+    if icon_button(&mut child, icon::SKIP_BACK, 26.0, crate::tr!("ui-previous"), false).clicked() {
+        app.prev();
+    }
+
+    // Play/Pause
+    let playing = app.playing();
+    let center = pos2(slot_x(2), trans_y);
+    let pr = Rect::from_center_size(center, Vec2::splat(58.0));
+    let presp = named(ui.interact(pr, ui.scope_id().with("mobile-np-play"), Sense::click()), if playing { crate::tr!("ui-pause") } else { crate::tr!("ui-play") });
+    let scale = if presp.is_pointer_button_down_on() { 0.92 } else { 1.0 };
+    use crate::preset::PlayButton;
+    let kind = if look.app.accent_controls || app.accent_controls { PlayButton::Accent } else { chrome.play_button };
+    let glyph_fg = match kind {
+        PlayButton::Disc => {
+            ui.painter().circle_filled(center, 28.0 * scale, if theme::light() { theme::text() } else { Color32::WHITE });
+            theme::on_text()
+        }
+        PlayButton::Bare => {
+            ui.painter().circle_filled(center, 28.0 * scale, theme::glass(0.12));
+            theme::text()
+        }
+        PlayButton::Ghost => {
+            ui.painter().circle_filled(center, 28.0 * scale, theme::glass(0.14));
+            ui.painter().circle_stroke(center, 28.0 * scale, egui::Stroke::new(1.0, theme::glass(0.24)));
+            theme::text()
+        }
+        PlayButton::Accent => {
+            ui.painter().circle_filled(center, 28.0 * scale, accent);
+            theme::on_fill(accent)
+        }
+    };
+    let morph = theme::anim_bool(ui.ctx(), "mobile-np-play-morph", playing || app.buffering, 0.18);
+    if app.buffering {
+        let a = now as f32 * 6.0;
+        ui.painter().add(egui::Shape::Path(egui::epaint::PathShape::line(
+            (0..20).map(|i| {
+                let ang = a + i as f32 * 0.22;
+                center + vec2(ang.cos(), ang.sin()) * 10.5
+            }).collect(),
+            egui::epaint::PathStroke::new(2.8, glyph_fg),
+        )));
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+    } else if morph > 0.5 {
+        widgets::pause_bars(ui, center, 9.5 * (2.0 * morph - 1.0).max(0.4), glyph_fg);
+    } else {
+        widgets::play_triangle(ui, center, 10.0 * (1.0 - 2.0 * morph).max(0.4), glyph_fg);
+    }
+    if presp.clicked() {
+        app.toggle();
+    }
+
+    // Next
+    let next_r = Rect::from_center_size(pos2(slot_x(3), trans_y), Vec2::splat(48.0));
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(next_r));
+    if icon_button(&mut child, icon::SKIP_FORWARD, 26.0, crate::tr!("ui-next"), false).clicked() {
+        app.next();
+    }
+
+    // Repeat
+    let (rep_icon, rep_on) = match app.queue.repeat {
+        Repeat::Off => (icon::REPEAT, false),
+        Repeat::All => (icon::REPEAT, true),
+        Repeat::One => (icon::REPEAT_1, true),
+    };
+    let rep_r = Rect::from_center_size(pos2(slot_x(4), trans_y), Vec2::splat(44.0));
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rep_r));
+    if icon_button(&mut child, rep_icon, 20.0, crate::tr!("ui-repeat"), rep_on).clicked() {
+        app.queue.repeat = app.queue.repeat.next();
+    }
+    if rep_on {
+        ui.painter().circle_filled(pos2(rep_r.center().x, dot_y), 2.0, accent);
+    }
+
+    // Tier 3: Secondary 5-button action row (Like · Lyrics · Queue · Output · More).
+    let act_y = row.top() + 136.0;
+    let heard = app.playing_track().cloned().unwrap_or(track);
+    let liked = app.heard_liked();
+
+    // Like
+    let lr = Rect::from_center_size(pos2(slot_x(0), act_y), Vec2::splat(40.0));
+    let lresp = named(ui.interact(lr, ui.scope_id().with(("mobile-np-like", &heard.id, app.generation)), Sense::click()), if liked { crate::tr!("ui-unlike") } else { crate::tr!("ui-like") });
+    let gesture = super::ratings::like_gesture(ui, &lresp, (), liked, None);
+    let pop = theme::anim_bool(ui.ctx(), ("mobile-np-liked", &heard.id), liked, 0.25);
+    let outline = theme::lerp_color(theme::text_dim(), theme::RED, pop);
+    super::ratings::unlike_heart(ui, lr.center(), 19.5 * (1.0 + 0.22 * (pop * std::f32::consts::PI).sin()), pop, outline, theme::RED, gesture.progress);
+    if gesture.hint {
+        super::ratings::unlike_hint(ui, &lresp);
+    }
+    if gesture.activate && let Some(action) = app.heard_like_action(!liked) {
+        app.actions.push(action);
+    }
+
+    // Lyrics
+    let lyr_r = Rect::from_center_size(pos2(slot_x(1), act_y), Vec2::splat(40.0));
+    let lyrics_on = app.np_tab == NpTab::Lyrics && !app.no_lyrics();
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(lyr_r));
+    if icon_button(&mut child, icon::MIC_VOCAL, 19.0, crate::tr!("settings-lyrics"), lyrics_on).clicked() {
+        app.toggle_lyrics();
+    }
+
+    // Queue
+    let q_r = Rect::from_center_size(pos2(slot_x(2), act_y), Vec2::splat(40.0));
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(q_r));
+    if icon_button(&mut child, icon::LIST_MUSIC, 19.0, &crate::tr!("player-with-shortcut", action = crate::tr!("ui-queue"), key = "Q"), app.queue_shown()).clicked() {
+        app.toggle_queue();
+    }
+
+    // Output / Cast
+    let out_r = Rect::from_center_size(pos2(slot_x(3), act_y), Vec2::splat(40.0));
+    let (phone, kind) = (app.phone_place(), app.destination.kind());
+    let mut lit = phone.is_some();
+    let out_name = match (&phone, kind) {
+        (Some(p), _) => match p.is {
+            super::aerilink::PhoneIs::Coming => crate::tr!("settings-connecting-to", name = p.name.as_str()),
+            super::aerilink::PhoneIs::Reconnecting => crate::tr!("settings-link-reconnecting-to", name = p.name.as_str()),
+            super::aerilink::PhoneIs::Place | super::aerilink::PhoneIs::NotIt => crate::tr!("settings-playing-on", name = p.name.as_str()),
+        },
+        (None, None) => crate::tr!("settings-output-device").to_owned(),
+        (None, Some(_)) => {
+            use crate::audio::RemoteState;
+            let to = super::pages::destination_label(app);
+            match app.audio.remote_state() {
+                RemoteState::Connecting => {
+                    lit = true;
+                    crate::tr!("settings-connecting-to", name = to.as_str()).to_owned()
+                }
+                RemoteState::Playing => {
+                    lit = true;
+                    crate::tr!("settings-playing-on", name = to.as_str()).to_owned()
+                }
+                RemoteState::Failed(_) => crate::tr!("settings-couldnt-play-on", name = to.as_str()).to_owned(),
+                RemoteState::Idle => crate::tr!("settings-play-on-picked", name = to.as_str()).to_owned(),
+            }
+        }
+    };
+    const BLANK: char = '\u{200b}';
+    let glyph = if phone.is_some() { BLANK } else { kind.map_or(icon::MONITOR_SPEAKER, crate::destination::Kind::icon) };
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(out_r));
+    let out_btn = icon_button(&mut child, glyph, 19.0, &out_name, lit);
+    if phone.is_some() {
+        super::pages::phone_icon(ui, out_r.center(), 19.0, theme::text());
+    }
+    let menu_w = (ui.ctx().content_rect().width() - 24.0).clamp(220.0, 320.0);
+    let popup = widgets::menu_popup(&out_btn).align(egui::RectAlign::TOP_END).align_alternatives(&[egui::RectAlign::BOTTOM_END]);
+    super::pages::play_on_menu(app, out_btn.clicked(), popup, menu_w);
+
+    // More ⋮
+    let more_r = Rect::from_center_size(pos2(slot_x(4), act_y), Vec2::splat(40.0));
+    let more = widgets::more_button(ui, more_r, ui.scope_id().with("mobile-np-more"), crate::tr!("ui-song-options"));
+    let remove = app.queue.current_entry().and_then(|e| e.row.clone()).filter(|r| app.own_row(r).is_some()).map(widgets::PlaylistRemove::Queued);
+    widgets::menu_popup(&more).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).align(egui::RectAlign::TOP_END).show(|ui| bar_song_menu(app, ui, &heard, liked, remove.as_ref()));
+}
+
 // ------------------------------------------------------------------ queue drawer
 
 /// The player bar's right-hand buttons, with `fold` of the bar's buttons folded away (see
@@ -3432,7 +3901,8 @@ pub fn load_queue_w(saved: Option<String>) -> f32 {
 
 /// How wide Up next is drawn: as dragged, within `room`, but never narrower than its least.
 pub fn queue_w(app: &App, room: f32) -> f32 {
-    app.queue_w.min(room).max(QUEUE_W.0)
+    let room = room.max(0.0);
+    app.queue_w.clamp(QUEUE_W.0.min(room), room)
 }
 
 /// Up next's left edge (`panel` is the panel): drag it to make Up next wider or narrower,
@@ -3759,11 +4229,12 @@ fn reshuffle_pill(app: &mut App, ctx: &egui::Context, area: Rect, salt: &str) {
         .show(ctx, |ui| {
             let label = crate::tr!("player-reshuffle");
             let font = theme::semibold(13.0);
-            let galley = ui.painter().layout_no_wrap(label.to_owned(), font, theme::text());
             let icon_w = 15.0;
             let gap = 7.0;
             let pad_x = 16.0;
             let h = 34.0;
+            let max_text_w = (area.width() - 24.0 - pad_x * 2.0 - icon_w - gap).max(40.0);
+            let galley = widgets::galley(ui, label, font, theme::text(), max_text_w);
             let w = pad_x + icon_w + gap + galley.size().x + pad_x;
             let (rect, resp) = ui.allocate_exact_size(vec2(w, h), Sense::click());
             let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -3849,11 +4320,16 @@ fn pick_bar(app: &mut App, ctx: &egui::Context, area: Rect, salt: &str) {
                 .inner_margin(egui::Margin { left: 20, right: 10, top: 8, bottom: 8 })
                 .shadow(egui::epaint::Shadow { offset: [0, 8], blur: 24, spread: 0, color: theme::shade(0.45) })
                 .show(ui, |ui| {
+                    let bar_max = (area.width() - 16.0).min(ctx.content_rect().width() - 16.0).max(160.0);
+                    ui.set_max_width(bar_max);
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
                         let picked = app.queue.sel.rows.len();
                         let count = if picked == 0 { crate::tr!("ui-select-songs").to_owned() } else { crate::tr!("ui-selected-count", count = picked) };
-                        ui.label(egui::RichText::new(count).font(theme::semibold(14.0)).color(theme::text()));
+                        let btn_room = if picked > 0 { 160.0 } else { 88.0 };
+                        ui.allocate_ui(vec2((bar_max - 30.0 - btn_room).max(40.0), 28.0), |ui| {
+                            ui.add(egui::Label::new(egui::RichText::new(count).font(theme::semibold(14.0)).color(theme::text())).truncate());
+                        });
                         ui.add_space(6.0);
                         if picked > 0 {
                             // The picks in queue order, into a playlist of the listener's.
@@ -3936,14 +4412,15 @@ pub fn toast(app: &mut App, ctx: &egui::Context) {
                 .inner_margin(egui::Margin::symmetric(18, 12))
                 .shadow(if glass.is_some() { ui.style().visuals.popup_shadow } else { egui::epaint::Shadow { offset: [0, 8], blur: 24, spread: 0, color: theme::shade(0.45) } })
                 .show(ui, |ui| {
-                    ui.set_max_width(520.0);
+                    let max_w = (screen.width() - 60.0).clamp(160.0, 520.0);
+                    ui.set_max_width(max_w);
                     let color = crate::preset::colour(&tl.text_color).filter(|_| !theme::light()).unwrap_or_else(theme::text);
-                    ui.horizontal(|ui| {
-                        ui.label(widgets::ui_text(&msg, theme::regular(14.0), color));
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(10.0, 4.0);
+                        ui.add(egui::Label::new(widgets::ui_text(&msg, theme::regular(14.0), color)).wrap());
                         // A link-like button after the message: Undo or Change, or an export's Open folder.
                         let button = |ui: &mut Ui, label: &str, tip: Option<&str>| {
-                            ui.add_space(10.0);
-                            let text = ui.painter().layout_no_wrap(label.to_owned(), theme::semibold(14.0), color);
+                            let text = widgets::galley(ui, label, theme::semibold(14.0), color, max_w);
                             let (r, resp) = ui.allocate_exact_size(text.size(), Sense::click());
                             let mut resp = named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
                             if let Some(tip) = tip {
@@ -3953,7 +4430,7 @@ pub fn toast(app: &mut App, ctx: &egui::Context) {
                                 ui.painter().hline(r.x_range(), r.bottom(), egui::Stroke::new(1.0, color));
                             }
                             widgets::focus_ring(ui, &resp, r.expand(3.0), 4.0);
-                            ui.painter().galley(r.min, text, color);
+                            widgets::galley_tipped(ui, r.min, text, color, label);
                             resp.clicked()
                         };
                         if let Some((label, tip)) = undo {

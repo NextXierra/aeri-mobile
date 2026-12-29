@@ -659,6 +659,13 @@ async fn with_newer<T, F: Future<Output = (Option<SystemTime>, anyhow::Result<T>
 
 /// `cancel`: the stream isn't wanted any more, so a wait for it, or for yt-dlp, ends
 /// (`Cancelled`).
+#[cfg(target_os = "android")]
+pub async fn resolve(http: &reqwest::Client, data_dir: &Path, cookie: &str, video_id: &str, format: Format, cancel: Cancel<'_>) -> anyhow::Result<Stream> {
+    let _ = (http, data_dir, cookie, video_id, format, cancel);
+    Err(anyhow::anyhow!("yt-dlp fallback is unavailable on Android"))
+}
+
+#[cfg(not(target_os = "android"))]
 pub async fn resolve(http: &reqwest::Client, data_dir: &Path, cookie: &str, video_id: &str, format: Format, cancel: Cancel<'_>) -> anyhow::Result<Stream> {
     // `YTM_DATA_DIR` may be relative, and yt-dlp runs in another folder than this app.
     let data_dir = &std::path::absolute(data_dir)?;

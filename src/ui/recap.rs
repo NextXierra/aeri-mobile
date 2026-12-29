@@ -253,8 +253,8 @@ fn header(app: &mut App, ui: &mut Ui, s: Option<&Stats>) {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| periods(ui, app, &mut Period::ALL.into_iter().rev()));
         }
     });
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 0.0;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(0.0, 4.0);
         if let Some(s) = s.filter(|s| !s.is_empty()) {
             ui.label(egui::RichText::new(cards::date_range(s.first_day, s.last_day)).font(theme::regular(14.0)).color(theme::text_dim()));
             ui.label(egui::RichText::new("  ·  ").font(theme::regular(14.0)).color(theme::text_faint()));
@@ -278,7 +278,7 @@ fn scope_menu(app: &mut App, ui: &mut Ui) {
         Scope::Computer => tr!("recap-this-computer"),
     };
     let now = label(app.recap.scope);
-    let g = widgets::galley(ui, now, theme::regular(14.0), Color32::PLACEHOLDER, 300.0);
+    let g = widgets::galley(ui, now, theme::regular(14.0), Color32::PLACEHOLDER, (ui.available_width() - 20.0).clamp(40.0, 300.0));
     let (rect, resp) = ui.allocate_exact_size(g.size() + vec2(20.0, 0.0), Sense::click());
     let resp = widgets::named(resp, now).on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
@@ -331,20 +331,32 @@ fn empty(app: &mut App, ui: &mut Ui, s: &Stats) {
         ui.add_space(8.0);
         ui.add(egui::Label::new(egui::RichText::new(tr!("recap-empty-desc")).font(theme::regular(14.5)).color(theme::text_dim())).wrap());
         ui.add_space(18.0);
-        ui.horizontal(|ui| {
-            let wide = super::widgets::pill_width(ui, tr!("recap-empty-go"), Some(icon::HOUSE))
-                + if s.period != Period::All { super::widgets::pill_width(ui, tr!("recap-all-time"), None) + 10.0 } else { 0.0 };
-            ui.add_space(((ui.available_width() - wide) / 2.0).max(0.0));
-            if pill(ui, tr!("recap-empty-go"), Some(icon::HOUSE), true).clicked() {
-                app.actions.push(Action::Go(Page::Home));
-            }
-            if s.period != Period::All {
-                ui.add_space(10.0);
-                if pill(ui, tr!("recap-all-time"), None, false).clicked() {
+        let wide = super::widgets::pill_width(ui, tr!("recap-empty-go"), Some(icon::HOUSE))
+            + if s.period != Period::All { super::widgets::pill_width(ui, tr!("recap-all-time"), None) + 10.0 } else { 0.0 };
+        if wide > ui.available_width() {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                if pill(ui, tr!("recap-empty-go"), Some(icon::HOUSE), true).clicked() {
+                    app.actions.push(Action::Go(Page::Home));
+                }
+                if s.period != Period::All && pill(ui, tr!("recap-all-time"), None, false).clicked() {
                     app.recap.period = Period::All;
                 }
-            }
-        });
+            });
+        } else {
+            ui.horizontal(|ui| {
+                ui.add_space(((ui.available_width() - wide) / 2.0).max(0.0));
+                if pill(ui, tr!("recap-empty-go"), Some(icon::HOUSE), true).clicked() {
+                    app.actions.push(Action::Go(Page::Home));
+                }
+                if s.period != Period::All {
+                    ui.add_space(10.0);
+                    if pill(ui, tr!("recap-all-time"), None, false).clicked() {
+                        app.recap.period = Period::All;
+                    }
+                }
+            });
+        }
     });
 }
 
@@ -1012,10 +1024,20 @@ fn heatmap(ui: &mut Ui, s: &Stats, accent: Color32, room: f32) {
             }
         }
     }
+    let end_label = cards::hour(24);
+    let end_g = p.layout_no_wrap(end_label.clone(), theme::regular(11.5), theme::text_dim());
+    let end_left = rect.right() - end_g.size().x;
+    p.galley(pos2(end_left, rect.bottom() - 7.0 - end_g.size().y / 2.0), end_g, theme::text_dim());
+    let mut prev_right = f32::NEG_INFINITY;
     for h in [0, 6, 12, 18] {
-        p.text(pos2(origin.x + h as f32 * (cell + GAP), rect.bottom() - 7.0), Align2::LEFT_CENTER, cards::hour(h), theme::regular(11.5), theme::text_dim());
+        let label = cards::hour(h);
+        let g = p.layout_no_wrap(label, theme::regular(11.5), theme::text_dim());
+        let x = origin.x + h as f32 * (cell + GAP);
+        if x >= prev_right + 8.0 && x + g.size().x + 8.0 <= end_left {
+            prev_right = x + g.size().x;
+            p.galley(pos2(x, rect.bottom() - 7.0 - g.size().y / 2.0), g, theme::text_dim());
+        }
     }
-    p.text(pos2(rect.right(), rect.bottom() - 7.0), Align2::RIGHT_CENTER, cards::hour(24), theme::regular(11.5), theme::text_dim());
     if let Some((d, h)) = hover {
         let c = s.heat[d][h];
         let heard = match (c.heard_ms, c.plays) {

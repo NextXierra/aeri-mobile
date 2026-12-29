@@ -195,6 +195,8 @@ pub struct AudioStatus {
     stream_info: std::sync::Mutex<Option<(u64, crate::quality::StreamInfo)>>,
     /// f32 bits
     volume: AtomicU32,
+    /// Transient audio-focus ducking multiplier (f32 bits; 0 = unset = 1.0).
+    duck_gain: AtomicU32,
     /// The app's own volume, kept aside while an AirPlay speaker's is on the slider: its
     /// f32 bits with bit 32 set, 0 when there's none (see `kept`).
     kept_volume: AtomicU64,
@@ -976,6 +978,13 @@ impl AudioHandle {
         self.send(AudioCmd::Volume(v));
     }
 
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub fn set_duck(&self, ducked: bool) {
+        let gain = if ducked { 0.25f32 } else { 1.0f32 };
+        self.status.duck_gain.store(gain.to_bits(), Ordering::Relaxed);
+        self.send(AudioCmd::Refresh);
+    }
+
     /// Takes effect at once, gliding there. `no_clip` turns everything down by the
     /// curve's highest boost, leaving room for it in loud songs. `over` is how long to take
     /// (ms), for a song fading in with another equalizer; 0 is as quick as goes unheard.
@@ -1387,7 +1396,10 @@ const HANDOFF_WAIT: Duration = Duration::from_secs(3);
 /// The players' share of the volume: the slider's, or nothing (full) while an AirPlay
 /// speaker plays, the slider then setting the speaker's own volume, which it changes at once.
 fn bar_gain(status: &AudioStatus, output: &Output, v: f32) -> f32 {
-    if output.remote.is_some() { 1.0 } else { slider_gain(status, v) }
+    let base = if output.remote.is_some() { 1.0 } else { slider_gain(status, v) };
+    let bits = status.duck_gain.load(Ordering::Relaxed);
+    let duck = if bits == 0 { 1.0 } else { f32::from_bits(bits) };
+    base * duck
 }
 
 /// Gain for a volume slider position. Ears hear amplitude roughly logarithmically,
@@ -2386,6 +2398,7 @@ pub fn spawn(volume: f32, log_volume: bool, device: Destination, events: Sender<
     let (tx, rx) = unbounded();
     let status = Arc::new(AudioStatus::default());
     status.volume.store(volume.to_bits(), Ordering::Relaxed);
+    status.duck_gain.store(1.0f32.to_bits(), Ordering::Relaxed);
     status.log_volume.store(log_volume, Ordering::Relaxed);
     let st = status.clone();
     std::thread::Builder::new()

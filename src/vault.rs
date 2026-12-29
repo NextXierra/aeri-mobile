@@ -10,17 +10,26 @@
 
 use std::path::Path;
 
+#[cfg_attr(target_os = "android", allow(dead_code))]
 const SERVICE: &str = "ytm-rs";
 
 /// The credential names for `name`, scoped to the data folder when it isn't the
 /// default one (`YTM_DATA_DIR` dev profiles, tests), so those never share or touch
 /// the real sign-ins.
 fn key(name: &str, data_dir: &Path) -> String {
-    let default = directories::ProjectDirs::from("", "", "ytm-rs").map(|d| d.data_dir().to_path_buf());
-    if default.as_deref() == Some(data_dir) {
+    #[cfg(target_os = "android")]
+    {
+        let _ = data_dir;
         name.to_owned()
-    } else {
-        format!("{name} ({})", data_dir.display())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let default = directories::ProjectDirs::from("", "", "ytm-rs").map(|d| d.data_dir().to_path_buf());
+        if default.as_deref() == Some(data_dir) {
+            name.to_owned()
+        } else {
+            format!("{name} ({})", data_dir.display())
+        }
     }
 }
 
@@ -279,6 +288,14 @@ mod either {
         if let Ok(Some(s)) = in_file {
             return Ok(Some(s));
         }
+        #[cfg(target_os = "android")]
+        {
+            match crate::android::vault_get(key) {
+                Ok(Some(s)) => return Ok(Some(s)),
+                Ok(None) => {}
+                Err(e) => log::debug!("android keystore vault unavailable: {e:#}"),
+            }
+        }
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         if use_store() {
             anyhow::ensure!(!REFUSED.has(key), "the Keychain refused it before");
@@ -298,6 +315,13 @@ mod either {
     }
 
     pub fn set(key: &str, dir: &Path, secret: &[u8]) -> anyhow::Result<()> {
+        #[cfg(target_os = "android")]
+        {
+            match crate::android::vault_set(key, secret) {
+                Ok(()) => return super::file::delete(key, dir),
+                Err(e) => log::warn!("android keystore vault set failed, falling back to private file: {e:#}"),
+            }
+        }
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         if use_store() && !REFUSED.has(key) {
             match super::store::set(key, secret) {
@@ -313,6 +337,10 @@ mod either {
     }
 
     pub fn delete(key: &str, dir: &Path) -> anyhow::Result<()> {
+        #[cfg(target_os = "android")]
+        if let Err(e) = crate::android::vault_delete(key) {
+            log::debug!("android keystore vault delete failed: {e:#}");
+        }
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         if use_store()
             && let Err(e) = super::store::delete(key)

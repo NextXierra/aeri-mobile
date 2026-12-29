@@ -52,6 +52,7 @@ pub fn restore_session(cmd: &mut Command, original: Option<&Original>) {
 }
 
 /// The opener's command for `target` (a link or a path), as the user's session would run it.
+#[cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))]
 fn command(target: &OsStr, original: Option<&Original>) -> Command {
     let mut cmd = Command::new("xdg-open");
     cmd.arg(target);
@@ -78,17 +79,24 @@ pub fn junction(link: &std::path::Path, to: &std::path::Path) {
 /// Open a link or a path with the desktop's opener.
 #[cfg(all(unix, not(target_os = "macos")))]
 pub fn url(target: impl AsRef<OsStr>) -> std::io::Result<()> {
-    use std::process::Stdio;
     if blocked() {
         return Ok(());
     }
-    let original = Original::from_env(|k| std::env::var_os(k));
-    let mut child = command(target.as_ref(), original.as_ref()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
-    // So it doesn't stay a zombie.
-    std::thread::spawn(move || {
-        let _ = child.wait();
-    });
-    Ok(())
+    #[cfg(target_os = "android")]
+    {
+        return crate::android::open_url(&target.as_ref().to_string_lossy());
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        use std::process::Stdio;
+        let original = Original::from_env(|k| std::env::var_os(k));
+        let mut child = command(target.as_ref(), original.as_ref()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
+        // So it doesn't stay a zombie.
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+        Ok(())
+    }
 }
 
 /// Linux: links egui was asked to open (`ctx.open_url`, hyperlinks) are opened here, with

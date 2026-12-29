@@ -26,6 +26,13 @@ pub(super) struct Palette {
     cache: Option<Matches>,
 }
 
+#[cfg(target_os = "android")]
+impl Palette {
+    pub(super) fn close(&mut self) {
+        self.open = false;
+    }
+}
+
 /// Compare the actual commands and labels: a playlist can change without the
 /// query changing, and Enter must always run the command shown on screen.
 struct Matches {
@@ -685,7 +692,8 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
 
 fn heading(ui: &mut Ui, label: &str) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::hover());
-    ui.painter().text(pos2(rect.left() + 10.0, rect.bottom() - 7.0), Align2::LEFT_BOTTOM, crate::i18n::upper(label), theme::semibold(11.0), theme::text_faint());
+    let g = widgets::galley_based(ui, &crate::i18n::upper(label), theme::semibold(11.0), theme::text_faint(), (rect.width() - 20.0).max(40.0), widgets::ui_base());
+    ui.painter().galley(pos2(rect.left() + 10.0, rect.bottom() - 7.0 - g.size().y), g, theme::text_faint());
 }
 
 /// Its response, whether it was picked, and whether "hold to remove" shows over it.
@@ -719,10 +727,13 @@ fn row(ui: &mut Ui, e: &Entry, selected: bool, unlike: Option<egui::Id>, enter_p
     let detail_w = if e.detail.is_empty() {
         0.0
     } else {
-        ui.painter().text(pos2(rect.right() - 12.0, mid), Align2::RIGHT_CENTER, e.detail, theme::regular(12.5), theme::text_faint()).width() + 16.0
+        let dg = widgets::galley(ui, e.detail, theme::regular(12.5), theme::text_faint(), (rect.width() * 0.40).max(56.0));
+        let dw = dg.size().x;
+        ui.painter().galley(pos2(rect.right() - 12.0 - dw, mid - dg.size().y / 2.0), dg, theme::text_faint());
+        dw + 16.0
     };
     let x = rect.left() + 42.0;
-    let g = widgets::galley(ui, &e.label, theme::regular(14.0), theme::text(), rect.right() - 12.0 - detail_w - x);
+    let g = widgets::galley(ui, &e.label, theme::regular(14.0), theme::text(), (rect.right() - 12.0 - detail_w - x).max(40.0));
     let pos = pos2(x, mid - g.size().y / 2.0);
     widgets::galley_tipped(ui, pos, g, theme::text(), &e.label);
     let hint = gesture.as_ref().is_some_and(|gesture| gesture.hint);

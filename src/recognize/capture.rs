@@ -92,6 +92,61 @@ fn run(stop: &AtomicBool, tx: &Tx) -> Result<(), Problem> {
     Ok(())
 }
 
+#[cfg(target_os = "android")]
+fn run(stop: &AtomicBool, tx: &Tx) -> Result<(), Problem> {
+    use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+    use cpal::{FromSample, SampleFormat, SizedSample};
+
+    if !crate::android::request_record_audio_permission() {
+        return Err(Problem::Unsupported);
+    }
+    if stop.load(Ordering::Relaxed) {
+        return Ok(());
+    }
+    let device = cpal::default_host().default_input_device().ok_or(Problem::NoDevice)?;
+    let config = device.default_input_config().map_err(|e| failed(e, Problem::NoDevice))?;
+    if stop.load(Ordering::Relaxed) {
+        return Ok(());
+    }
+    let channels = config.channels() as usize;
+    log::info!("recognize: android mic {} Hz, {channels} channels, {}", config.sample_rate(), config.sample_format());
+    let _ = tx.send(Event::Rate(config.sample_rate(), channels));
+
+    fn build<T: SizedSample>(device: &cpal::Device, config: cpal::StreamConfig, channels: usize, tx: &Tx) -> Result<cpal::Stream, cpal::Error>
+    where
+        f32: FromSample<T>,
+    {
+        let (tx, lost) = (tx.clone(), tx.clone());
+        let audio = move |data: &[T], _: &_| {
+            let _ = tx.send(Event::Audio(mono(data, channels)));
+        };
+        let err = move |e: cpal::Error| {
+            use cpal::ErrorKind::{DeviceChanged, RealtimeDenied, Xrun};
+            if !matches!(e.kind(), Xrun | RealtimeDenied | DeviceChanged) {
+                log::warn!("recognize: capture: {e}");
+                let _ = lost.send(Event::Failed(Problem::DeviceChanged));
+            }
+        };
+        device.build_input_stream(config, audio, err, None)
+    }
+    let c = config.config();
+    let stream = match config.sample_format() {
+        SampleFormat::F32 => build::<f32>(&device, c, channels, tx),
+        SampleFormat::I16 => build::<i16>(&device, c, channels, tx),
+        SampleFormat::I32 => build::<i32>(&device, c, channels, tx),
+        f => {
+            log::warn!("recognize: can't record {f}");
+            return Err(Problem::Unsupported);
+        }
+    }
+    .map_err(|e| failed(e, Problem::Unsupported))?;
+    stream.play().map_err(|e| failed(e, Problem::Unsupported))?;
+    while !stop.load(Ordering::Relaxed) {
+        std::thread::sleep(TICK);
+    }
+    Ok(())
+}
+
 /// The macOS version is `major.minor` or later.
 #[cfg(target_os = "macos")]
 fn macos_at_least(major: u32, minor: u32) -> bool {
@@ -147,12 +202,12 @@ fn run(stop: &AtomicBool, tx: &Tx) -> Result<(), Problem> {
     let _ = reader.join();
     done
 }
-#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux", target_os = "android")))]
 fn run(_stop: &AtomicBool, _tx: &Tx) -> Result<(), Problem> {
     Err(Problem::Unsupported)
 }
 
-#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux", target_os = "android"))]
 fn failed(e: impl std::fmt::Display, p: Problem) -> Problem {
     log::warn!("recognize: capture: {e}");
     p
@@ -160,7 +215,7 @@ fn failed(e: impl std::fmt::Display, p: Problem) -> Problem {
 
 /// Interleaved frames as mono: the front left and right, which is where stereo music plays
 /// on a surround output too (rodio's mono would keep the left alone).
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "android"))]
 fn mono<T: Copy>(data: &[T], channels: usize) -> Vec<f32>
 where
     f32: cpal::FromSample<T>,

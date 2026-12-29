@@ -70,6 +70,9 @@ pub fn ui_base() -> Option<bool> {
 /// [`galley`], read right to left or not as `base` says (`None`: by its first letter
 /// with a direction; see [`crate::bidi::job_based`]).
 pub fn galley_based(ui: &Ui, text: &str, font: egui::FontId, color: Color32, width: f32, base: Option<bool>) -> std::sync::Arc<egui::Galley> {
+    if width <= 0.0 {
+        return ui.fonts_mut(|f| f.layout_job(egui::text::LayoutJob::default()));
+    }
     let width = width.max(10.0);
     let rtl = base.unwrap_or_else(|| crate::bidi::rtl_base(text));
     let mut job = if !crate::bidi::has_rtl(text) {
@@ -179,7 +182,11 @@ pub fn galley_wrapped_based(
     let measure = |s: &str| ui.fonts_mut(|f| f.layout_no_wrap(s.to_owned(), font.clone(), Color32::WHITE).size().x);
     let rows_text = wrap_rows(text, width, rows, measure);
     let rtl = base.unwrap_or_else(|| crate::bidi::rtl_base(text));
-    ui.fonts_mut(|f| f.layout_job(crate::bidi::job_based(&rows_text.join("\n"), font, color, Some(rtl))))
+    let mut job = crate::bidi::job_based(&rows_text.join("\n"), font, color, Some(rtl));
+    job.wrap.max_width = width;
+    job.wrap.max_rows = rows;
+    job.wrap.overflow_character = Some('…');
+    ui.fonts_mut(|f| f.layout_job(job))
 }
 
 /// `text` in rows no wider than `width` by `measure`, broken between words, at most
@@ -229,7 +236,7 @@ pub fn note(ui: &mut Ui, text: &str, font: egui::FontId, color: Color32) -> Resp
     let w = ui.available_width();
     let g = galley_wrapped_based(ui, text, font, color, w, usize::MAX, ui_base());
     let (rect, resp) = ui.allocate_exact_size(vec2(w, g.size().y), Sense::hover());
-    let x = if crate::i18n::rtl() { rect.right() - g.size().x } else { rect.left() };
+    let x = if crate::i18n::rtl() { (rect.right() - g.size().x).max(rect.left()) } else { rect.left() };
     ui.painter().galley(pos2(x, rect.top()), g, color);
     resp
 }
@@ -298,10 +305,11 @@ pub fn credit_line(ui: &mut Ui, parts: &[(&str, Option<&str>)]) {
         return;
     }
     ui.add_space(8.0);
+    let max_w = ui.available_width().max(40.0);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(4.0, 2.0);
         for &(words, url) in parts.iter().filter(|(w, _)| !w.is_empty()) {
-            let g = galley(ui, words, theme::regular(12.5), theme::text_dim(), f32::INFINITY);
+            let g = galley_wrapped(ui, words, theme::regular(12.5), theme::text_dim(), max_w, usize::MAX);
             let Some(url) = url else {
                 ui.label(g);
                 continue;
@@ -373,6 +381,9 @@ pub fn title_at_elided(ui: &Ui, pos: Pos2, title: &str, explicit: bool, font: eg
     let ppp = ui.ctx().pixels_per_point();
     let side = (font.size * 0.8 * ppp).round().max(9.0); // in physical pixels
     let gap = (side * 0.4).round() / ppp;
+    if width - side / ppp - gap < 10.0 {
+        return text_at_elided(ui, pos, title, font, color, width);
+    }
     let (r, elided) = text_at_elided(ui, pos, title, font, color, width - side / ppp - gap);
     let snap = |v: f32| (v * ppp).round() / ppp;
     let b = Rect::from_min_size(pos2(snap(r.right() + gap), snap(r.center().y - side / ppp / 2.0)), Vec2::splat(side / ppp));
@@ -748,14 +759,18 @@ type PillIconPainter<'a> = &'a dyn Fn(&Ui, Pos2, Color32);
 
 #[allow(clippy::too_many_arguments)]
 fn pill_button(ui: &mut Ui, label: &str, glyph: Option<char>, custom_icon: Option<PillIconPainter<'_>>, primary: bool, labelled: bool, unlike: Option<egui::Id>, least: f32) -> (Response, bool) {
-    // Laid out once; the colour is given when it's painted.
-    let text = galley(ui, label, theme::semibold(14.0), Color32::PLACEHOLDER, f32::INFINITY);
+    let max_w = ui.max_rect().width().max(38.0);
     let has_icon = glyph.is_some() || custom_icon.is_some();
     let icon_w = if has_icon { 24.0 } else { 0.0 };
+    // Laid out once; the colour is given when it's painted.
+    let text = galley(ui, label, theme::semibold(14.0), Color32::PLACEHOLDER, (max_w - icon_w - 36.0).max(10.0));
     let content = if labelled { text.size().x + icon_w + 36.0 } else { 38.0 };
-    let width = content.max(least);
+    let width = content.max(least).min(max_w);
     let (rect, resp) = ui.allocate_exact_size(vec2(width, 38.0), Sense::click());
     let resp = named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
+    if labelled {
+        tip_if_elided(ui, rect, &text, label);
+    }
     let gesture = unlike.map(|target| super::ratings::like_gesture(ui, &resp, target, true, None));
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
     let c = &crate::preset::active().app.controls;
@@ -780,7 +795,7 @@ fn pill_button(ui: &mut Ui, label: &str, glyph: Option<char>, custom_icon: Optio
         ui.painter().rect_stroke(r, 19.0, egui::Stroke::new(1.0, theme::glass(edge)), egui::StrokeKind::Inside);
     }
     focus_ring(ui, &resp, r, 19.0);
-    let mut x = r.left() + 18.0 + (width - content) / 2.0;
+    let mut x = r.left() + 18.0 + ((width - content).max(0.0)) / 2.0;
     if let Some(gesture) = &gesture {
         let center = if labelled { pos2(x + 8.0, r.center().y) } else { r.center() };
         super::ratings::unlike_heart(ui, center, 17.0, 1.0, fg, fg, gesture.progress);
@@ -832,9 +847,11 @@ const CHIP_PAD: f32 = 28.0;
 pub fn chip_at_least(ui: &mut Ui, label: &str, selected: bool, width: f32) -> Response {
     let chips = &crate::preset::active().app.chip_look;
     let weight = if selected { chips.selected_weight.unwrap_or(chips.weight) } else { chips.weight };
-    let text = ui.painter().layout_no_wrap(label.to_owned(), theme::weighted(weight, 13.5), Color32::PLACEHOLDER);
-    let (rect, resp) = ui.allocate_exact_size(vec2((text.size().x + CHIP_PAD).max(width), chips.height), Sense::click());
+    let max_w = ui.max_rect().width().min(ui.ctx().content_rect().width() - 28.0).max(60.0);
+    let text = galley(ui, label, theme::weighted(weight, 13.5), Color32::PLACEHOLDER, (max_w - CHIP_PAD).max(10.0));
+    let (rect, resp) = ui.allocate_exact_size(vec2((text.size().x + CHIP_PAD).max(width).min(max_w), chips.height), Sense::click());
     let resp = named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
+    tip_if_elided(ui, rect, &text, label);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
     let s = theme::anim_bool(ui.ctx(), resp.id.with("s"), selected, 0.2);
     use crate::preset::ChipStyle;
@@ -893,9 +910,11 @@ pub fn chip_at_least(ui: &mut Ui, label: &str, selected: bool, width: f32) -> Re
 /// drawn dark.
 pub fn default_chip(ui: &mut Ui, label: &str, selected: bool) -> Response {
     let look = crate::preset::get(crate::preset::DEFAULT_ID);
-    let text = ui.painter().layout_no_wrap(label.to_owned(), theme::semibold(13.5), Color32::PLACEHOLDER);
-    let (rect, resp) = ui.allocate_exact_size(vec2(text.size().x + 28.0, 34.0), Sense::click());
+    let max_w = ui.max_rect().width().min(ui.ctx().content_rect().width() - 28.0).max(60.0);
+    let text = galley(ui, label, theme::semibold(13.5), Color32::PLACEHOLDER, (max_w - 28.0).max(10.0));
+    let (rect, resp) = ui.allocate_exact_size(vec2((text.size().x + 28.0).min(max_w), 34.0), Sense::click());
     let resp = named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
+    tip_if_elided(ui, rect, &text, label);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
     let s = theme::anim_bool(ui.ctx(), resp.id.with("s"), selected, 0.2);
     let radius = (look.chrome.radius * 0.55).clamp(4.0, 17.0);
@@ -1812,8 +1831,9 @@ pub fn menu_body(ui: &mut Ui, width: f32) {
     // A menu's first frame is egui's invisible sizing pass: there the rows widen the menu
     // themselves, so it is placed at its full width before it shows. After that, it takes
     // the widest the rows asked for in the frame before.
+    let max_w = (ui.ctx().content_rect().width() - 24.0).max(160.0);
     let widest = if ui.is_sizing_pass() { 0.0 } else { ui.ctx().data(|d| d.get_temp::<(u64, f32)>(widest_id(ui))).map_or(0.0, |(_, w)| w) };
-    ui.set_width(width.max(widest));
+    ui.set_width(width.max(widest).min(max_w));
     ui.spacing_mut().item_spacing = vec2(0.0, 2.0);
 }
 
@@ -1892,17 +1912,20 @@ fn menu_row(ui: &mut Ui, glyph: Option<char>, label: &str, arrow: bool, unlike: 
 /// that's open, has a chevron at its end, and isn't picked itself.
 fn menu_row_at(ui: &mut Ui, glyph: Option<char>, label: &str, arrow: bool, unlike: Option<&Track>, opens: bool) -> (Response, bool) {
     let m = crate::preset::active().app.menu_look;
-    let text = ui.painter().layout_no_wrap(label.to_owned(), theme::regular(14.0), theme::text());
+    let max_w = (ui.ctx().content_rect().width() - 24.0).max(160.0);
+    let chrome = if m.icon_right { 52.0 } else { 56.0 } + if opens { 22.0 } else { 0.0 } + m.item_slide.max(0.0) + m.row_slide.max(0.0);
+    let text = galley(ui, label, theme::regular(14.0), theme::text(), (max_w - chrome).max(40.0));
     // The label after its icon (or before it, on the right), with room at the end, and as
     // far as the slides below move it: what the menu must be wide enough for.
-    let need = text.size().x + if m.icon_right { 52.0 } else { 56.0 } + if opens { 22.0 } else { 0.0 } + m.item_slide.max(0.0) + m.row_slide.max(0.0);
+    let need = (text.size().x + chrome).min(max_w);
     let (id, pass) = (widest_id(ui), ui.ctx().cumulative_pass_nr());
     ui.ctx().data_mut(|d| {
         let widest = d.get_temp_mut_or_default::<(u64, f32)>(id);
         *widest = (pass, if widest.0 == pass { widest.1.max(need) } else { need });
     });
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width().max(need), m.row_px.max(26.0)), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width().max(need).min(max_w), m.row_px.max(26.0)), Sense::click());
     let response = named(response, label).on_hover_cursor(egui::CursorIcon::PointingHand);
+    tip_if_elided(ui, rect, &text, label);
     let lit = response.hovered() || (opens && submenu_open(ui, &response));
     if lit {
         ui.painter().rect_filled(rect, theme::menu_row_radius(), theme::glass(m.hover));
@@ -2863,14 +2886,19 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
             let text_x = x + mark_w + icon_size + icon_gap;
             let room = (title_w - mark_w - icon_size - icon_gap).max(0.0);
             let font = theme::regular(13.0);
-            let label_g = ui.painter().layout_no_wrap(label.to_owned(), font.clone(), o.accent);
-            ui.painter().galley(pos2(text_x, cy + 2.0), label_g.clone(), o.accent);
-            if let Some(rest) = sub.strip_prefix(label)
-                && !rest.is_empty()
-            {
-                let rest_x = text_x + label_g.size().x;
-                let rest_room = (room - label_g.size().x).max(0.0);
-                artist_text(ui, pos2(rest_x, cy + 2.0), rest, links, video_id, font, dim, rest_room, acts);
+            if room >= 10.0 {
+                let label_g = galley(ui, label, font.clone(), o.accent, room);
+                let label_w = label_g.size().x;
+                galley_tipped(ui, pos2(text_x, cy + 2.0), label_g, o.accent, label);
+                if let Some(rest) = sub.strip_prefix(label)
+                    && !rest.is_empty()
+                {
+                    let rest_room = room - label_w;
+                    if rest_room >= 10.0 {
+                        let rest_x = text_x + label_w;
+                        artist_text(ui, pos2(rest_x, cy + 2.0), rest, links, video_id, font, dim, rest_room, acts);
+                    }
+                }
             }
         } else {
             artist_text(ui, pos2(x + mark_w, cy + 2.0), sub, links, video_id, theme::regular(13.0), dim, title_w - mark_w, acts);
@@ -3192,9 +3220,16 @@ pub fn shelf_header_buttons(ui: &mut Ui, title: &str, strap: Option<&str>, strap
     let mut res = (false, false);
     let mut clicked = None;
     let look = &crate::preset::active().app;
+    let mobile = super::mobile_portrait(ui.ctx());
     // With nowhere to scroll, the arrows leave the edge to the buttons.
-    let arrows = arrows.filter(|&(left, right)| left || right || buttons.is_empty());
+    let arrows = if mobile { None } else { arrows.filter(|&(left, right)| left || right || buttons.is_empty()) };
     ui.add_space(26.0);
+    let heading = egui::RichText::new(title).font(theme::weighted(look.heading_weight, look.heading_px)).extra_letter_spacing(look.heading_tracking_em * look.heading_px).color(theme::text());
+    let icons = 2 * usize::from(arrows.is_some()) + usize::from(hide.is_some());
+    let mut room = icons as f32 * (34.0 + ui.spacing().item_spacing.x);
+    room += buttons.iter().map(|b| pill_width(ui, b.label, b.glyph) + ui.spacing().item_spacing.x).sum::<f32>();
+    let thumb_w = if strap_thumb.is_some() { 44.0 + ui.spacing().item_spacing.x } else { 0.0 };
+    let stack_buttons = mobile && !buttons.is_empty() && (ui.available_width() - thumb_w - room) < 130.0;
     ui.horizontal(|ui| {
         if let Some(url) = strap_thumb {
             let (r, _) = ui.allocate_exact_size(Vec2::splat(40.0), Sense::hover());
@@ -3208,23 +3243,24 @@ pub fn shelf_header_buttons(ui: &mut Ui, title: &str, strap: Option<&str>, strap
         }
         // The buttons' room is kept free, so a long title wraps before it: 34 per icon
         // button, plus the pills' own widths.
-        let icons = 2 * usize::from(arrows.is_some()) + usize::from(hide.is_some());
-        let mut room = icons as f32 * (34.0 + ui.spacing().item_spacing.x);
-        room += buttons.iter().map(|b| pill_width(ui, b.label, b.glyph) + ui.spacing().item_spacing.x).sum::<f32>();
-        let heading = egui::RichText::new(title).font(theme::weighted(look.heading_weight, look.heading_px)).extra_letter_spacing(look.heading_tracking_em * look.heading_px).color(theme::text());
-        let icon_only = buttons.iter().any(|b| b.glyph.is_some())
-            && egui::WidgetText::from(heading.clone()).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body).size().x > ui.available_width() - room;
+        let mut row_room = room;
+        if stack_buttons {
+            row_room = usize::from(hide.is_some()) as f32 * (34.0 + ui.spacing().item_spacing.x);
+        }
+        let icon_only = !stack_buttons
+            && buttons.iter().any(|b| b.glyph.is_some())
+            && egui::WidgetText::from(heading.clone()).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body).size().x > ui.available_width() - row_room;
         if icon_only {
-            room -= buttons.iter().filter(|b| b.glyph.is_some()).map(|b| pill_width(ui, b.label, b.glyph) - 38.0).sum::<f32>();
+            row_room -= buttons.iter().filter(|b| b.glyph.is_some()).map(|b| pill_width(ui, b.label, b.glyph) - 38.0).sum::<f32>();
         }
         ui.vertical(|ui| {
-            ui.set_max_width((ui.available_width() - room).max(40.0));
+            ui.set_max_width((ui.available_width() - row_room).max(40.0));
             if let Some(s) = strap {
                 ui.label(egui::RichText::new(s.to_uppercase()).font(theme::semibold(12.0)).color(theme::with_alpha(theme::text_dim(), look.strap_alpha)));
             }
             ui.label(heading);
         });
-        if arrows.is_some() || !buttons.is_empty() || hide.is_some() {
+        if arrows.is_some() || (!stack_buttons && !buttons.is_empty()) || hide.is_some() {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if let Some(hide) = hide {
                     // Keyed by the title, so a menu left open closes when a refreshed Home puts
@@ -3252,20 +3288,37 @@ pub fn shelf_header_buttons(ui: &mut Ui, title: &str, strap: Option<&str>, strap
                         res.0 = arrow(left, icon::CHEVRON_LEFT, &crate::tr!("ui-scroll-left", title = title));
                     });
                 }
-                // Left of the arrows, so they and the menu line up with every other shelf's.
-                for (i, b) in buttons.iter().enumerate().rev() {
-                    let labelled = b.glyph.is_none() || !icon_only;
-                    let mut resp = ui.add_enabled_ui(b.enabled, |ui| pill_button(ui, b.label, b.glyph, None, false, labelled, None, 0.0).0).inner;
-                    if let Some(hint) = b.hint.or((!labelled).then_some(b.label)) {
-                        resp = resp.on_hover_text(hint);
-                    }
-                    if resp.clicked() {
-                        clicked = Some(i);
+                if !stack_buttons {
+                    // Left of the arrows, so they and the menu line up with every other shelf's.
+                    for (i, b) in buttons.iter().enumerate().rev() {
+                        let labelled = b.glyph.is_none() || !icon_only;
+                        let mut resp = ui.add_enabled_ui(b.enabled, |ui| pill_button(ui, b.label, b.glyph, None, false, labelled, None, 0.0).0).inner;
+                        if let Some(hint) = b.hint.or((!labelled).then_some(b.label)) {
+                            resp = resp.on_hover_text(hint);
+                        }
+                        if resp.clicked() {
+                            clicked = Some(i);
+                        }
                     }
                 }
             });
         }
     });
+    if stack_buttons {
+        ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+            for (i, b) in buttons.iter().enumerate() {
+                let mut resp = ui.add_enabled_ui(b.enabled, |ui| pill_button(ui, b.label, b.glyph, None, false, true, None, 0.0).0).inner;
+                if let Some(hint) = b.hint {
+                    resp = resp.on_hover_text(hint);
+                }
+                if resp.clicked() {
+                    clicked = Some(i);
+                }
+            }
+        });
+    }
     ui.add_space(12.0);
     (res, clicked)
 }
@@ -3708,19 +3761,23 @@ pub fn skeleton(ui: &mut Ui, time: f64, rows: usize, card: f32) {
         shimmer_band(ui, r, radius, time);
     };
     let top = ui.cursor().top();
+    let avail = ui.available_width().max(40.0);
+    let gap = ui.spacing().item_spacing.x;
+    let n = (((avail + gap) / (card + gap)).ceil() as usize).clamp(1, 8);
     for _ in 0..rows {
         ui.add_space(26.0);
-        let (t, _) = ui.allocate_exact_size(vec2(220.0, 26.0), Sense::hover());
+        let (t, _) = ui.allocate_exact_size(vec2(220.0_f32.min(avail), 26.0), Sense::hover());
         shimmer(ui, t, 6.0);
         ui.add_space(14.0);
-        ui.horizontal(|ui| {
-            for _ in 0..8 {
-                let (r, _) = ui.allocate_exact_size(vec2(card, card + 50.0), Sense::hover());
-                shimmer(ui, Rect::from_min_size(r.min, Vec2::splat(card)), 8.0);
-                shimmer(ui, Rect::from_min_size(r.min + vec2(0.0, card + 12.0), vec2(card * 0.8, 12.0)), 4.0);
-                shimmer(ui, Rect::from_min_size(r.min + vec2(0.0, card + 32.0), vec2(card * 0.5, 10.0)), 4.0);
-            }
-        });
+        let (row_rect, _) = ui.allocate_exact_size(vec2(avail, card + 50.0), Sense::hover());
+        let mut row = ui.new_child(egui::UiBuilder::new().max_rect(row_rect).layout(egui::Layout::left_to_right(egui::Align::Min)));
+        row.set_clip_rect(row_rect.intersect(ui.clip_rect()));
+        for _ in 0..n {
+            let (r, _) = row.allocate_exact_size(vec2(card, card + 50.0), Sense::hover());
+            shimmer(&row, Rect::from_min_size(r.min, Vec2::splat(card)), 8.0);
+            shimmer(&row, Rect::from_min_size(r.min + vec2(0.0, card + 12.0), vec2(card * 0.8, 12.0)), 4.0);
+            shimmer(&row, Rect::from_min_size(r.min + vec2(0.0, card + 32.0), vec2(card * 0.5, 10.0)), 4.0);
+        }
     }
     // The shimmer needs frames only while it's on screen, and 15 fps is plenty.
     if ui.is_rect_visible(Rect::from_x_y_ranges(ui.max_rect().x_range(), top..=ui.cursor().top())) {

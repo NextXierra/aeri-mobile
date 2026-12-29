@@ -151,9 +151,16 @@ fn music_folder_or(other: Option<std::ffi::OsString>) -> PathBuf {
     if let Some(dir) = other.filter(|d| !d.is_empty()) {
         return dir.into();
     }
-    directories::UserDirs::new()
-        .and_then(|u| u.audio_dir().map(Path::to_path_buf).or_else(|| Some(u.home_dir().join("Music"))))
-        .unwrap_or_else(|| PathBuf::from("."))
+    #[cfg(target_os = "android")]
+    {
+        crate::data_dir()
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        directories::UserDirs::new()
+            .and_then(|u| u.audio_dir().map(Path::to_path_buf).or_else(|| Some(u.home_dir().join("Music"))))
+            .unwrap_or_else(|| PathBuf::from("."))
+    }
 }
 
 /// What the default folder is called, for the settings to keep: settled once
@@ -654,8 +661,12 @@ fn retime_settled(video_id: &str, wait: impl FnOnce()) -> bool {
 pub fn pick_folder(ctx: &egui::Context) {
     let ctx = ctx.clone();
     std::thread::spawn(move || {
-        if let Some(dir) = crate::ui::picking(|| rfd::FileDialog::new().set_title(crate::tr!("settings-download-folder")).set_directory(folder()).pick_folder()) {
+        let cur = folder();
+        if let Some(dir) = crate::ui::picking(|| crate::filedialog::pick_folder(crate::tr!("settings-download-folder"), Some(&cur))) {
+            #[cfg(not(target_os = "android"))]
             set_folder(dir);
+            #[cfg(target_os = "android")]
+            let _ = dir;
             ctx.request_repaint();
         }
     });
@@ -1692,6 +1703,20 @@ fn save_as(t: &Track, ext: &str, duration_ms: u64, loudness_db: Option<f32>, sta
         st.saved.push(t.id.clone());
         st.relink();
     }
+    #[cfg(target_os = "android")]
+    {
+        let root = STATE.read().unwrap().folder.clone();
+        let rel = path.strip_prefix(&root).unwrap_or(&path).to_string_lossy().replace('\\', "/");
+        let mime = match path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase().as_str() {
+            "m4a" | "mp4" => "audio/mp4",
+            "opus" | "ogg" | "oga" => "audio/ogg",
+            "mp3" => "audio/mpeg",
+            "flac" => "audio/flac",
+            "wav" => "audio/wav",
+            _ => "audio/*",
+        };
+        crate::android::publish_download_to_music(&path, &rel, mime);
+    }
     drop(_writing);
     write_index();
     Ok(path)
@@ -1724,6 +1749,12 @@ fn delete_held(video_id: &str) -> anyhow::Result<Option<PathBuf>> {
     // Another song's file now has this name (this one's was moved away, and that one saved
     // in its place): only the entry goes.
     if !shared {
+        #[cfg(target_os = "android")]
+        {
+            let root = STATE.read().unwrap().folder.clone();
+            let rel = path.strip_prefix(&root).unwrap_or(&path).to_string_lossy().replace('\\', "/");
+            crate::android::delete_published_download(&rel);
+        }
         match std::fs::remove_file(&path) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}

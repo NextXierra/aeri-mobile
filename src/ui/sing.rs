@@ -60,7 +60,7 @@ fn text(ui: &mut Ui, s: &str, size: f32, color: Color32) {
 }
 
 fn card(app: &mut App, ui: &mut Ui) {
-    widgets::menu_body(ui, 290.0);
+    widgets::menu_body(ui, 290.0_f32.min((ui.ctx().content_rect().width() - 24.0).max(220.0)));
     egui::Frame::NONE.inner_margin(egui::Margin::symmetric(PAD as i8, 8)).show(ui, |ui| {
         ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
         card_inner(app, ui);
@@ -158,7 +158,8 @@ fn controls(app: &mut App, ui: &mut Ui) {
         if app.jam.active() {
             text(ui, crate::tr!("sing-jam"), 12.5, theme::text_dim());
         }
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
             if widgets::pill(ui, crate::tr!("sing-turn-off"), None, false).clicked() {
                 sing::set_on(false);
             }

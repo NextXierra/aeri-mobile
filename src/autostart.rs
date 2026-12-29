@@ -47,15 +47,23 @@ pub fn launched() -> bool {
 
 /// Whether the app can put itself in the system's list here.
 pub fn supported() -> bool {
-    !crate::update::flatpak()
+    !cfg!(target_os = "android") && !crate::update::flatpak()
 }
 
 /// Have the system start this copy when the user signs in, or no longer. Copies share
 /// the one entry, so the last one that set it is the one that starts.
 pub fn set(on: bool) -> anyhow::Result<()> {
-    let exe = exe()?;
-    log::info!("open when signing in: {}", if on { "on" } else { "off" });
-    imp::set(on, &exe)
+    #[cfg(target_os = "android")]
+    {
+        let _ = on;
+        return Ok(());
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let exe = exe()?;
+        log::info!("open when signing in: {}", if on { "on" } else { "off" });
+        imp::set(on, &exe)
+    }
 }
 
 /// The file to start: the AppImage rather than the binary mounted from it for this run,

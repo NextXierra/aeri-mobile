@@ -220,7 +220,8 @@ pub(super) fn inline(app: &mut App, ctx: &egui::Context) {
         .fixed_pos(pos2(screen.right() - MARGIN, screen.bottom() - OVER_BAR))
         .show(ctx, |ui| {
             ui.multiply_opacity(fade);
-            let (r, _) = ui.allocate_exact_size(SIZE, Sense::hover());
+            let w = SIZE.x.min((screen.width() - 2.0 * MARGIN).max(240.0));
+            let (r, _) = ui.allocate_exact_size(Vec2::new(w, SIZE.y), Sense::hover());
             let shadow = egui::epaint::Shadow { offset: [0, 8], blur: 24, spread: 0, color: theme::shade(0.45) };
             ui.painter().add(shadow.as_shape(r, RADIUS));
             let mut out = card(app, ui, r, &v, RADIUS);
@@ -340,8 +341,13 @@ fn card(app: &App, ui: &mut Ui, r: Rect, v: &View, radius: f32) -> Out {
         let row = Rect::from_min_max(pos2(x0, cy - 18.0), pos2(x1, cy + 18.0));
         let mut row = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::left_to_right(egui::Align::Center)));
         row.spacing_mut().item_spacing.x = 8.0;
+        let need = widgets::pill_width(&row, tr!("recognize-play"), Some(icon::PLAY)) + 8.0 + widgets::pill_width(&row, tr!("recognize-playlist"), Some(icon::LIST_PLUS));
         out.play = v.playable && widgets::pill(&mut row, tr!("recognize-play"), Some(icon::PLAY), true).clicked();
-        out.playlist = widgets::pill(&mut row, tr!("recognize-playlist"), Some(icon::LIST_PLUS), false).clicked();
+        out.playlist = if need > w {
+            widgets::icon_pill(&mut row, tr!("recognize-playlist"), icon::LIST_PLUS, false).clicked()
+        } else {
+            widgets::pill(&mut row, tr!("recognize-playlist"), Some(icon::LIST_PLUS), false).clicked()
+        };
     } else if v.played {
         widgets::text_at(ui, pos2(x0, cy - 7.0), tr!("recognize-playing"), theme::semibold(11.5), accent, w);
     } else {

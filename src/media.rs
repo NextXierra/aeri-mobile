@@ -9,7 +9,74 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::Sender;
-use souvlaki::{LoopStatus, MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, MediaPosition, PlatformConfig, SeekDirection};
+#[cfg(not(target_os = "android"))]
+use souvlaki::{MediaControls, MediaMetadata, MediaPlayback, PlatformConfig};
+#[cfg(not(target_os = "android"))]
+pub use souvlaki::{LoopStatus, MediaControlEvent, MediaPosition, SeekDirection};
+
+#[cfg(target_os = "android")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SeekDirection {
+    Forward,
+    Backward,
+}
+
+#[cfg(target_os = "android")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoopStatus {
+    None,
+    Track,
+    Playlist,
+}
+
+#[cfg(target_os = "android")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MediaPosition(pub Duration);
+
+#[cfg(target_os = "android")]
+#[derive(Clone, Debug, PartialEq)]
+#[allow(dead_code)]
+pub enum MediaControlEvent {
+    Play,
+    Pause,
+    Toggle,
+    Next,
+    Previous,
+    Stop,
+    Seek(SeekDirection),
+    SeekBy(SeekDirection, Duration),
+    SetPosition(MediaPosition),
+    SetVolume(f64),
+    SetShuffle(bool),
+    SetLoopStatus(LoopStatus),
+    ToggleLike,
+    ToggleShuffle,
+    Duck(bool),
+    Raise,
+    Quit,
+}
+
+#[cfg(target_os = "android")]
+struct AndroidControls;
+
+#[cfg(target_os = "android")]
+impl AndroidControls {
+    fn set_metadata(&mut self, title: &str, artist: &str, album: Option<&str>, cover: Option<&str>, duration: Option<Duration>) {
+        let dur_ms = duration.map_or(0, |d| d.as_millis() as i64);
+        crate::android::media_update_metadata(title, artist, album.unwrap_or(""), dur_ms, cover);
+    }
+
+    fn set_playback(&mut self, state_code: i32, pos: Option<Duration>, speed: f32, shuffle: bool, repeat: LoopStatus, liked: bool) {
+        let pos_ms = pos.map_or(0, |d| d.as_millis() as i64);
+        let speed = if state_code == 2 { speed.max(0.0) } else { 0.0 };
+        let repeat_code = match repeat {
+            LoopStatus::None => 0,
+            LoopStatus::Track => 1,
+            LoopStatus::Playlist => 2,
+        };
+        crate::android::media_update_playback(state_code, pos_ms, speed, shuffle, repeat_code, liked);
+    }
+}
 
 use crate::ui::Repeat;
 
@@ -61,6 +128,11 @@ impl Direct {
             }
             return true;
         }
+        #[cfg(target_os = "android")]
+        if let MediaControlEvent::Duck(ducked) = *ev {
+            self.audio.set_duck(ducked);
+            return true;
+        }
         if !self.open.load(Ordering::Relaxed) {
             return false;
         }
@@ -79,7 +151,11 @@ impl Direct {
 
 pub struct Media {
     /// None while Settings › Window › Media controls is off, or where the OS has none.
+    #[cfg(not(target_os = "android"))]
     controls: Option<MediaControls>,
+    #[cfg(target_os = "android")]
+    controls: Option<AndroidControls>,
+    #[cfg(not(target_os = "android"))]
     hwnd: Option<*mut std::ffi::c_void>,
     tx: Sender<MediaControlEvent>,
     wake: Arc<dyn Fn() + Send + Sync>,
@@ -101,6 +177,10 @@ pub struct Media {
     /// Shuffle and repeat as the OS was last told them (only MPRIS shows them).
     shuffle: Option<bool>,
     repeat: Option<LoopStatus>,
+    #[cfg(target_os = "android")]
+    speed: f32,
+    #[cfg(target_os = "android")]
+    liked: Option<bool>,
     #[cfg(windows)]
     thumbbar: Option<Box<std::cell::RefCell<Option<thumbbar::ThumbBar>>>>,
 }
@@ -108,6 +188,7 @@ pub struct Media {
 impl Media {
     /// The taskbar buttons go in at once; the OS's media controls wait for `set_enabled`.
     pub fn new(
+        #[cfg_attr(target_os = "android", allow(unused_variables))]
         hwnd: Option<*mut std::ffi::c_void>,
         tx: Sender<MediaControlEvent>,
         direct: Direct,
@@ -118,6 +199,7 @@ impl Media {
         let thumbbar = hwnd.and_then(|h| thumbbar::ThumbBar::install(h, tx.clone(), wake.clone()));
         Self {
             controls: None,
+            #[cfg(not(target_os = "android"))]
             hwnd,
             tx,
             wake,
@@ -131,6 +213,10 @@ impl Media {
             track: None,
             shuffle: None,
             repeat: None,
+            #[cfg(target_os = "android")]
+            speed: 1.0,
+            #[cfg(target_os = "android")]
+            liked: None,
             #[cfg(windows)]
             thumbbar,
         }
@@ -144,11 +230,16 @@ impl Media {
             return;
         }
         if let Some(mut controls) = self.controls.take() {
-            // Dropped, they'd stay in the OS's controls (Windows) with the last song showing.
-            let _ = controls.set_playback(MediaPlayback::Stopped);
-            if let Err(e) = controls.detach() {
-                log::warn!("media controls detach failed: {e:?}");
+            #[cfg(not(target_os = "android"))]
+            {
+                // Dropped, they'd stay in the OS's controls (Windows) with the last song showing.
+                let _ = controls.set_playback(MediaPlayback::Stopped);
+                if let Err(e) = controls.detach() {
+                    log::warn!("media controls detach failed: {e:?}");
+                }
             }
+            #[cfg(target_os = "android")]
+            controls.set_playback(0, None, 0.0, false, LoopStatus::None, false);
             return;
         }
         self.controls = self.attach();
@@ -157,9 +248,14 @@ impl Media {
         self.reported = None;
         self.shuffle = None;
         self.repeat = None;
+        #[cfg(target_os = "android")]
+        {
+            self.liked = None;
+        }
         self.show();
     }
 
+    #[cfg(not(target_os = "android"))]
     fn attach(&self) -> Option<MediaControls> {
         let config = PlatformConfig { display_name: "Aeri", dbus_name: "ytm_rs", desktop_entry: Some("ytm-rs"), hwnd: self.hwnd };
         let mut controls = MediaControls::new(config).map_err(|e| log::warn!("media controls unavailable: {e:?}")).ok()?;
@@ -175,6 +271,39 @@ impl Media {
             .map_err(|e| log::warn!("media controls attach failed: {e:?}"))
             .ok()?;
         Some(controls)
+    }
+
+    #[cfg(target_os = "android")]
+    fn attach(&self) -> Option<AndroidControls> {
+        let (tx, wake, direct) = (self.tx.clone(), self.wake.clone(), self.direct.clone());
+        crate::android::register_media_handler(move |action_code, pos_ms| {
+            let ev = match action_code {
+                1 => MediaControlEvent::Play,
+                2 => MediaControlEvent::Pause,
+                3 => MediaControlEvent::Toggle,
+                4 => MediaControlEvent::Next,
+                5 => MediaControlEvent::Previous,
+                6 => MediaControlEvent::Stop,
+                7 => MediaControlEvent::SetPosition(MediaPosition(Duration::from_millis(pos_ms.max(0) as u64))),
+                8 => MediaControlEvent::Seek(SeekDirection::Forward),
+                9 => MediaControlEvent::Seek(SeekDirection::Backward),
+                10 => MediaControlEvent::SetShuffle(pos_ms != 0),
+                11 => MediaControlEvent::SetLoopStatus(match pos_ms {
+                    1 => LoopStatus::Track,
+                    2 => LoopStatus::Playlist,
+                    _ => LoopStatus::None,
+                }),
+                12 => MediaControlEvent::ToggleLike,
+                13 => MediaControlEvent::ToggleShuffle,
+                14 => MediaControlEvent::Duck(pos_ms != 0),
+                _ => return,
+            };
+            if !direct.handle(&ev) {
+                let _ = tx.send(ev);
+            }
+            wake();
+        });
+        Some(AndroidControls)
     }
 
     /// See `Direct::set_open`.
@@ -222,6 +351,7 @@ impl Media {
         if let Some(t) = &self.track
             && let Some(controls) = &mut self.controls
         {
+            #[cfg(not(target_os = "android"))]
             let _ = controls.set_metadata(MediaMetadata {
                 title: Some(&t.title),
                 artist: Some(&t.artist),
@@ -229,6 +359,8 @@ impl Media {
                 cover_url: t.cover.as_deref(),
                 duration: t.len,
             });
+            #[cfg(target_os = "android")]
+            controls.set_metadata(&t.title, &t.artist, t.album.as_deref(), t.cover.as_deref(), t.len);
         }
         // Windows puts back the position it had before and macOS drops it: send it again.
         self.resend = true;
@@ -271,9 +403,20 @@ impl Media {
             pos
         };
         self.sent = Some(Sent { playing, pos, at: now });
+        #[cfg(not(target_os = "android"))]
         let progress = pos.map(MediaPosition);
         if let Some(controls) = &mut self.controls {
+            #[cfg(not(target_os = "android"))]
             let _ = controls.set_playback(if playing { MediaPlayback::Playing { progress } } else { MediaPlayback::Paused { progress } });
+            #[cfg(target_os = "android")]
+            controls.set_playback(
+                if playing { 2 } else { 1 },
+                pos,
+                self.speed,
+                self.shuffle.unwrap_or(false),
+                self.repeat.unwrap_or(LoopStatus::None),
+                self.liked.unwrap_or(false),
+            );
         }
         if self.playing == Some(playing) {
             return;
@@ -311,21 +454,77 @@ impl Media {
     /// The app's shuffle and repeat, where the OS shows them: only MPRIS does. Each goes
     /// out when it changes.
     pub fn sync_modes(&mut self, shuffle: bool, repeat: Repeat) {
-        if !MPRIS {
+        if !MPRIS && !cfg!(target_os = "android") {
             return;
         }
         let repeat = loop_status(repeat);
-        if self.shuffle.replace(shuffle) != Some(shuffle) {
-            #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
-            if let Some(controls) = &mut self.controls {
+        let shuffle_changed = self.shuffle.replace(shuffle) != Some(shuffle);
+        let repeat_changed = self.repeat.replace(repeat) != Some(repeat);
+        #[cfg(target_os = "android")]
+        if (shuffle_changed || repeat_changed)
+            && let Some(sent) = &self.sent
+            && let Some(controls) = &mut self.controls
+        {
+            controls.set_playback(
+                if sent.playing { 2 } else { 1 },
+                sent.pos,
+                self.speed,
+                shuffle,
+                repeat,
+                self.liked.unwrap_or(false),
+            );
+        }
+        #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
+        {
+            if shuffle_changed
+                && let Some(controls) = &mut self.controls
+            {
                 let _ = controls.set_shuffle(shuffle);
             }
-        }
-        if self.repeat.replace(repeat) != Some(repeat) {
-            #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
-            if let Some(controls) = &mut self.controls {
+            if repeat_changed
+                && let Some(controls) = &mut self.controls
+            {
                 let _ = controls.set_loop_status(repeat);
             }
+        }
+    }
+
+    /// Keep Android's MediaSession playback speed in sync with the player.
+    #[cfg(target_os = "android")]
+    pub fn sync_speed(&mut self, speed: f32) {
+        let speed = speed.max(0.0);
+        if (self.speed - speed).abs() > 0.001 {
+            self.speed = speed;
+            if let Some(sent) = &self.sent
+                && let Some(controls) = &mut self.controls
+            {
+                controls.set_playback(
+                    if sent.playing { 2 } else { 1 },
+                    sent.pos,
+                    speed,
+                    self.shuffle.unwrap_or(false),
+                    self.repeat.unwrap_or(LoopStatus::None),
+                    self.liked.unwrap_or(false),
+                );
+            }
+        }
+    }
+
+    /// Keep Android's MediaSession Like button icon in sync with the current track's like state.
+    #[cfg(target_os = "android")]
+    pub fn sync_liked(&mut self, liked: bool) {
+        if self.liked.replace(liked) != Some(liked)
+            && let Some(sent) = &self.sent
+            && let Some(controls) = &mut self.controls
+        {
+            controls.set_playback(
+                if sent.playing { 2 } else { 1 },
+                sent.pos,
+                self.speed,
+                self.shuffle.unwrap_or(false),
+                self.repeat.unwrap_or(LoopStatus::None),
+                liked,
+            );
         }
     }
 

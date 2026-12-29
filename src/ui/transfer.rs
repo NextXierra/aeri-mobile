@@ -130,19 +130,23 @@ fn tag(ui: &Ui, right: egui::Pos2, text: &str, fill: Color32) -> f32 {
 }
 
 fn big_button(ui: &mut Ui, label: &str, accent: Color32, enabled: bool, width: f32) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, 50.0), if enabled { Sense::click() } else { Sense::hover() });
+    let w = width.min(ui.available_width().max(80.0));
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, 50.0), if enabled { Sense::click() } else { Sense::hover() });
     let resp = named(resp, label);
     let resp = if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered() && enabled, 0.15);
     let fill = if enabled { theme::lerp_color(accent, Color32::WHITE, 0.12 * h) } else { theme::glass(0.10) };
     ui.painter().rect_filled(rect, 25.0, fill);
     let fg = if enabled { widgets::contrast(accent) } else { theme::text_faint() };
-    ui.painter().text(rect.center(), Align2::CENTER_CENTER, label, theme::bold(16.0), fg);
+    let g = widgets::galley_based(ui, label, theme::bold(16.0), fg, (rect.width() - 28.0).max(40.0), widgets::ui_base());
+    ui.painter().galley(rect.center() - g.size() / 2.0, g.clone(), fg);
+    widgets::tip_if_elided(ui, rect, &g, label);
     enabled && resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
 fn breadcrumb(app: &mut App, ui: &mut Ui) {
-    let g = widgets::galley(ui, &[crate::tr!("settings-title"), crate::tr!("settings-connections"), crate::tr!("transfer-title")].join(" › "), theme::regular(13.0), theme::text_dim(), 400.0);
+    let max_w = ui.available_width().clamp(40.0, 400.0);
+    let g = widgets::galley(ui, &[crate::tr!("settings-title"), crate::tr!("settings-connections"), crate::tr!("transfer-title")].join(" › "), theme::regular(13.0), theme::text_dim(), max_w);
     let (rect, resp) = ui.allocate_exact_size(g.size(), Sense::click());
     let resp = named(resp, crate::tr!("transfer-back-settings")).on_hover_cursor(egui::CursorIcon::PointingHand);
     let c = if resp.hovered() { theme::text() } else { theme::text_dim() };
@@ -215,11 +219,11 @@ fn setup(app: &mut App, ui: &mut Ui) {
     ui.add_space(6.0);
     breadcrumb(app, ui);
     ui.add_space(6.0);
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         let (r, _) = ui.allocate_exact_size(vec2(40.0, 40.0), Sense::hover());
         badge(ui, r);
         ui.add_space(6.0);
-        ui.label(RichText::new(crate::tr!("transfer-title")).font(theme::bold(30.0)).color(theme::text()));
+        ui.add(egui::Label::new(RichText::new(crate::tr!("transfer-title")).font(theme::bold(30.0)).color(theme::text())).wrap());
     });
     ui.add_space(4.0);
     dim(ui, crate::tr!("transfer-intro"));
@@ -323,9 +327,9 @@ fn setup(app: &mut App, ui: &mut Ui) {
                             });
                     }
                     Account::Unknown | Account::Loading => {
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             widgets::loader(ui);
-                            dim(ui, crate::tr!("transfer-loading-library"));
+                            ui.add(egui::Label::new(RichText::new(crate::tr!("transfer-loading-library")).font(theme::regular(13.0)).color(theme::text_dim())).wrap());
                         });
                     }
                     Account::SignedOut | Account::Failed(_) => {
@@ -353,9 +357,9 @@ fn setup(app: &mut App, ui: &mut Ui) {
                 match &link_entry {
                     Some((_, None)) => {
                         ui.add_space(8.0);
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             widgets::loader(ui);
-                            dim(ui, crate::tr!("transfer-looking-up"));
+                            ui.add(egui::Label::new(RichText::new(crate::tr!("transfer-looking-up")).font(theme::regular(13.0)).color(theme::text_dim())).wrap());
                         });
                     }
                     Some((_, Some(Err(e)))) => {
@@ -507,11 +511,14 @@ fn synced(app: &mut App, ui: &mut Ui) {
             let busy = checking.as_deref() == Some(link.key.as_str());
             let to_review = link.to_review;
             let gone = matches!(link.problem, Some(Problem::Unreadable | Problem::PlaylistGone));
-            let (rect, row) = ui.allocate_exact_size(vec2(ui.available_width(), 60.0), Sense::hover());
+            let avail = ui.available_width();
+            let stacked = avail < 420.0;
+            let (rect, row) = ui.allocate_exact_size(vec2(avail, if stacked { 100.0 } else { 60.0 }), Sense::hover());
             if row.hovered() {
                 ui.painter().rect_filled(rect.expand2(vec2(6.0, 0.0)), theme::corner(12.0), theme::glass(0.035));
             }
-            let img = Rect::from_min_size(pos2(rect.left() + 2.0, rect.center().y - 22.0), vec2(44.0, 44.0));
+            let top_mid = rect.top() + 30.0;
+            let img = Rect::from_min_size(pos2(rect.left() + 2.0, top_mid - 22.0), vec2(44.0, 44.0));
             if link.key == Source::Liked.key() {
                 ui.painter().rect_filled(img, theme::corner(8.0), Color32::from_rgb(80, 56, 200));
                 widgets::heart(ui, img.center(), 20.0, 1.0, Color32::WHITE, Color32::WHITE);
@@ -520,7 +527,7 @@ fn synced(app: &mut App, ui: &mut Ui) {
             }
 
             // From the right: the menu, then the one thing this row needs done.
-            let more_rect = Rect::from_center_size(pos2(rect.right() - 16.0, rect.center().y), vec2(30.0, 30.0));
+            let more_rect = Rect::from_center_size(pos2(rect.right() - 16.0, top_mid), vec2(30.0, 30.0));
             let more = widgets::more_button(ui, more_rect, row.id.with("more"), crate::tr!("ui-options"));
             let mut act = None;
             widgets::menu_popup(&more).show(|ui| act = link_menu(ui, link, own, false));
@@ -538,9 +545,22 @@ fn synced(app: &mut App, ui: &mut Ui) {
                 None
             };
             let mut right = more_rect.left() - 8.0;
-            if let Some((label, what, primary)) = need {
+            if stacked {
+                if busy {
+                    let at = Rect::from_center_size(pos2(right - 12.0, top_mid), vec2(24.0, 24.0));
+                    right = at.left() - 10.0;
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(at), widgets::loader);
+                } else if let Some((label, what, primary)) = need {
+                    let row2 = Rect::from_min_max(pos2(img.right() + 14.0, rect.top() + 58.0), pos2(rect.right() - 8.0, rect.bottom() - 6.0));
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(row2).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
+                        if pill(ui, label, None, primary).clicked() {
+                            act = Some(what);
+                        }
+                    });
+                }
+            } else if let Some((label, what, primary)) = need {
                 let w = widgets::pill_width(ui, label, None);
-                let at = Rect::from_min_size(pos2(right - w, rect.center().y - 17.0), vec2(w, 34.0));
+                let at = Rect::from_min_size(pos2(right - w, top_mid - 17.0), vec2(w, 34.0));
                 right = at.left() - 10.0;
                 ui.scope_builder(egui::UiBuilder::new().max_rect(at).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
                     if pill(ui, label, None, primary).clicked() {
@@ -548,14 +568,14 @@ fn synced(app: &mut App, ui: &mut Ui) {
                     }
                 });
             } else if busy {
-                let at = Rect::from_center_size(pos2(right - 12.0, rect.center().y), vec2(24.0, 24.0));
+                let at = Rect::from_center_size(pos2(right - 12.0, top_mid), vec2(24.0, 24.0));
                 right = at.left() - 10.0;
                 ui.scope_builder(egui::UiBuilder::new().max_rect(at), widgets::loader);
             }
 
             let x = img.right() + 14.0;
-            let tw = right - x;
-            text_at(ui, pos2(x, rect.center().y - 19.0), &link.name, theme::semibold(15.0), theme::text(), tw);
+            let tw = (right - x).max(40.0);
+            text_at(ui, pos2(x, top_mid - 19.0), &link.name, theme::semibold(15.0), theme::text(), tw);
             let (status, color) = if busy {
                 (crate::tr!("sync-checking").to_owned(), theme::text_dim())
             } else if !own {
@@ -579,7 +599,7 @@ fn synced(app: &mut App, ui: &mut Ui) {
                 };
                 (format!("{state} · {} · {}", checked_ago(link.last_checked), numbered(crate::tr!("nav-songs"), link.songs)), theme::text_dim())
             };
-            text_at(ui, pos2(x, rect.center().y + 2.0), &status, theme::regular(13.0), color, tw);
+            text_at(ui, pos2(x, top_mid + 2.0), &status, theme::regular(13.0), color, tw);
 
             match act {
                 Some(LinkAct::Check) => xfer.check_link(&app.backend, &link.key),
@@ -917,11 +937,11 @@ fn running(app: &mut App, ui: &mut Ui, _now: f64) {
     let paused = job.paused;
     // Searching is done and some songs need a look: they wait until the user starts on them.
     let to_check = (job.phase == Phase::Review).then(|| job.doubts.iter().filter(|d| d.decision.is_none()).count());
-    ui.horizontal(|ui| {
+    let head_w = ui.available_width();
+    if head_w < 620.0 {
         ui.vertical(|ui| {
-            ui.set_width((ui.available_width() - if to_check.is_some() { 400.0 } else { 230.0 }).max(200.0));
             ui.add_space(4.0);
-            ui.label(RichText::new(&title).font(theme::bold(28.0)).color(theme::text()));
+            ui.add(egui::Label::new(RichText::new(&title).font(theme::bold(24.0)).color(theme::text())).wrap());
             ui.add_space(2.0);
             dim(
                 ui,
@@ -931,19 +951,48 @@ fn running(app: &mut App, ui: &mut Ui, _now: f64) {
                     crate::tr!("transfer-progress-background")
                 },
             );
-        });
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            cancel = pill(ui, crate::tr!("ui-cancel"), None, false).clicked();
-            ui.add_space(8.0);
-            match to_check {
-                Some(n) => {
-                    let label = crate::tr!("transfer-check-count", count = fmt_n(n));
-                    check = big_button(ui, &label, accent, true, 220.0);
+            ui.add_space(10.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                match to_check {
+                    Some(n) => {
+                        let label = crate::tr!("transfer-check-count", count = fmt_n(n));
+                        check = big_button(ui, &label, accent, true, 220.0);
+                    }
+                    None => pause = pill(ui, if paused { crate::tr!("transfer-resume") } else { crate::tr!("ui-pause") }, None, false).clicked(),
                 }
-                None => pause = pill(ui, if paused { crate::tr!("transfer-resume") } else { crate::tr!("ui-pause") }, None, false).clicked(),
-            }
+                cancel = pill(ui, crate::tr!("ui-cancel"), None, false).clicked();
+            });
         });
-    });
+    } else {
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width((ui.available_width() - if to_check.is_some() { 400.0 } else { 230.0 }).max(200.0));
+                ui.add_space(4.0);
+                ui.label(RichText::new(&title).font(theme::bold(28.0)).color(theme::text()));
+                ui.add_space(2.0);
+                dim(
+                    ui,
+                    if to_check.is_some() {
+                        crate::tr!("transfer-review-ready")
+                    } else {
+                        crate::tr!("transfer-progress-background")
+                    },
+                );
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                cancel = pill(ui, crate::tr!("ui-cancel"), None, false).clicked();
+                ui.add_space(8.0);
+                match to_check {
+                    Some(n) => {
+                        let label = crate::tr!("transfer-check-count", count = fmt_n(n));
+                        check = big_button(ui, &label, accent, true, 220.0);
+                    }
+                    None => pause = pill(ui, if paused { crate::tr!("transfer-resume") } else { crate::tr!("ui-pause") }, None, false).clicked(),
+                }
+            });
+        });
+    }
     ui.add_space(16.0);
     if !app.xfer.pending.is_empty() {
         dim(ui, &crate::tr!("transfer-batch-pending", count = app.xfer.pending.len()));
@@ -989,14 +1038,26 @@ fn running(app: &mut App, ui: &mut Ui, _now: f64) {
     }
     settings_card(ui, |ui| {
         ui.add_space(16.0);
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(&big).font(theme::bold(34.0)).color(theme::text()));
-            ui.add_space(4.0);
-            ui.label(RichText::new(&of).font(theme::regular(15.0)).color(theme::text_dim()));
+        if ui.available_width() < 460.0 {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(&big).font(theme::bold(30.0)).color(theme::text()));
+                ui.add_space(4.0);
+                ui.add(egui::Label::new(RichText::new(&of).font(theme::regular(14.5)).color(theme::text_dim())).wrap());
+            });
             if let Some(e) = &eta {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| dim(ui, e));
+                ui.add_space(4.0);
+                dim(ui, e);
             }
-        });
+        } else {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(&big).font(theme::bold(34.0)).color(theme::text()));
+                ui.add_space(4.0);
+                ui.label(RichText::new(&of).font(theme::regular(15.0)).color(theme::text_dim()));
+                if let Some(e) = &eta {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| dim(ui, e));
+                }
+            });
+        }
         ui.add_space(10.0);
         let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 8.0), Sense::hover());
         ui.painter().rect_filled(bar, 4.0, theme::glass(0.12));
@@ -1067,7 +1128,8 @@ fn running(app: &mut App, ui: &mut Ui, _now: f64) {
 
     // ---- filter tabs and the song list
     let mut tab = app.xfer.tab;
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
         for (t, label) in [
             (Tab::All, crate::tr!("transfer-all").to_owned()),
             (Tab::Matched, numbered(crate::tr!("transfer-matched"), found)),
@@ -1125,21 +1187,27 @@ fn duplicates(job: &Job) -> usize {
 }
 
 fn stat_row(ui: &mut Ui, stats: &[(String, &str, bool)], accent: Color32) {
-    let n = stats.len() as f32;
+    let avail = ui.available_width();
     let gap = 12.0;
-    let w = (ui.available_width() - gap * (n - 1.0)) / n;
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = gap;
-        for (value, label, ring) in stats {
-            let (rect, _) = ui.allocate_exact_size(vec2(w, 66.0), Sense::hover());
-            ui.painter().rect_filled(rect, theme::corner(12.0), theme::glass_panel(0.06));
-            if *ring {
-                ui.painter().rect_stroke(rect, theme::corner(12.0), egui::Stroke::new(1.5, accent), egui::StrokeKind::Inside);
+    let cols = if avail < 520.0 { 2 } else { stats.len().max(1) };
+    let w = ((avail - gap * (cols as f32 - 1.0)) / cols as f32).max(90.0);
+    for chunk in stats.chunks(cols) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for (value, label, ring) in chunk {
+                let (rect, _) = ui.allocate_exact_size(vec2(w, 66.0), Sense::hover());
+                ui.painter().rect_filled(rect, theme::corner(12.0), theme::glass_panel(0.06));
+                if *ring {
+                    ui.painter().rect_stroke(rect, theme::corner(12.0), egui::Stroke::new(1.5, accent), egui::StrokeKind::Inside);
+                }
+                text_at(ui, pos2(rect.left() + 14.0, rect.top() + 10.0), value, theme::bold(22.0), theme::text(), (w - 28.0).max(40.0));
+                text_at(ui, pos2(rect.left() + 14.0, rect.top() + 41.0), label, theme::regular(12.5), theme::text_dim(), (w - 28.0).max(40.0));
             }
-            ui.painter().text(pos2(rect.left() + 16.0, rect.top() + 12.0), Align2::LEFT_TOP, value, theme::bold(22.0), theme::text());
-            text_at(ui, pos2(rect.left() + 16.0, rect.top() + 41.0), label, theme::regular(12.5), theme::text_dim(), w - 24.0);
+        });
+        if stats.len() > cols {
+            ui.add_space(gap);
         }
-    });
+    }
 }
 
 /// Column positions of the song list: number, Spotify, arrow, YouTube Music, status.
@@ -1147,7 +1215,7 @@ fn columns(rect: Rect) -> (f32, f32, f32, f32, f32) {
     let status_w = 140.0;
     let num = rect.left() + 8.0;
     let sp = rect.left() + 52.0;
-    let half = (rect.width() - 52.0 - 28.0 - status_w - 24.0) / 2.0;
+    let half = ((rect.width() - 52.0 - 28.0 - status_w - 24.0) / 2.0).max(60.0);
     let arrow = sp + half + 12.0;
     let yt = arrow + 28.0;
     let status = rect.right() - status_w;
@@ -1155,7 +1223,11 @@ fn columns(rect: Rect) -> (f32, f32, f32, f32, f32) {
 }
 
 fn list_header(ui: &mut Ui) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::hover());
+    let avail = ui.available_width();
+    if avail < 560.0 {
+        return;
+    }
+    let (rect, _) = ui.allocate_exact_size(vec2(avail, 28.0), Sense::hover());
     let (num, sp, _, yt, status) = columns(rect);
     let c = theme::text_faint();
     let f = theme::bold(11.0);
@@ -1165,8 +1237,45 @@ fn list_header(ui: &mut Ui) {
 }
 
 fn song_row(ui: &mut Ui, i: usize, sp: &Track, result: &Search, accent: Color32, acts: &mut Vec<super::Action>) {
+    let avail = ui.available_width();
+    let (label, dot, fg) = match result {
+        Search::Pending => (crate::tr!("transfer-searching"), theme::glass(0.2), theme::text_dim()),
+        Search::Found(_) => (crate::tr!("transfer-matched"), theme::text(), theme::text()),
+        Search::Unsure(_) => (crate::tr!("transfer-needs-review"), accent, accent),
+        Search::Missing => (crate::tr!("transfer-not-found"), theme::text_faint(), theme::text_dim()),
+        Search::Skipped => (crate::tr!("transfer-skipped"), theme::text_faint(), theme::text_dim()),
+    };
+    if avail < 560.0 {
+        // Same height as visible_rows expects.
+        let (rect, resp) = ui.allocate_exact_size(vec2(avail, 56.0), Sense::hover());
+        if resp.hovered() {
+            ui.painter().rect_filled(rect, theme::corner(8.0), theme::glass(0.04));
+        }
+        let img = Rect::from_min_size(pos2(rect.left() + 4.0, rect.center().y - 19.0), vec2(38.0, 38.0));
+        if let Some(t) = result.track() {
+            paint_cover(ui, img, &t.thumbs, theme::thumb_radius(), 1.0);
+            let r = ui.interact(img, ui.scope_id().with(("prev", i)), Sense::click());
+            if named(r.clone(), crate::tr!("transfer-play-match")).on_hover_text(crate::tr!("ui-play")).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                acts.push(Action::Play(vec![t.clone()], 0));
+            }
+        } else {
+            paint_cover(ui, img, &spotify_thumbs(&sp.art), theme::thumb_radius(), 1.0);
+        }
+        let status_g = widgets::galley(ui, label, theme::semibold(11.5), fg, (avail * 0.36).max(60.0));
+        let status_w = status_g.size().x + 14.0;
+        ui.painter().circle_filled(pos2(rect.right() - status_w + 4.0, rect.center().y), 3.5, dot);
+        ui.painter().galley(pos2(rect.right() - status_g.size().x - 2.0, rect.center().y - status_g.size().y / 2.0), status_g, fg);
+        let tw = (rect.right() - status_w - 8.0 - (img.right() + 10.0)).max(40.0);
+        text_at(ui, pos2(img.right() + 10.0, rect.top() + 9.0), &sp.name, theme::semibold(13.5), theme::text(), tw);
+        let sub = match result.track() {
+            Some(t) => format!("{} → {}", sp.artist_line(), t.title),
+            None => if sp.local { format!("{} · {}", sp.artist_line(), crate::tr!("transfer-local-file")) } else { sp.artist_line() },
+        };
+        text_at(ui, pos2(img.right() + 10.0, rect.top() + 29.0), &sub, theme::regular(12.0), theme::text_dim(), tw);
+        return;
+    }
     // Same height as the rows `visible_rows` expects.
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::hover());
+    let (rect, resp) = ui.allocate_exact_size(vec2(avail, 56.0), Sense::hover());
     let (num, spx, arrow, ytx, status) = columns(rect);
     let half = arrow - spx - 12.0;
     if resp.hovered() {
@@ -1175,19 +1284,12 @@ fn song_row(ui: &mut Ui, i: usize, sp: &Track, result: &Search, accent: Color32,
     ui.painter().text(pos2(num, rect.center().y), Align2::LEFT_CENTER, fmt_n(i + 1), theme::regular(12.5), theme::text_faint());
     let img = Rect::from_min_size(pos2(spx, rect.center().y - 19.0), vec2(38.0, 38.0));
     paint_cover(ui, img, &spotify_thumbs(&sp.art), theme::thumb_radius(), 1.0);
-    let tw = half - 50.0;
+    let tw = (half - 50.0).max(40.0);
     text_at(ui, pos2(img.right() + 10.0, rect.top() + 9.0), &sp.name, theme::semibold(13.5), theme::text(), tw);
     let artist = if sp.local { format!("{} · {}", sp.artist_line(), crate::tr!("transfer-local-file")) } else { sp.artist_line() };
     text_at(ui, pos2(img.right() + 10.0, rect.top() + 29.0), &artist, theme::regular(12.0), theme::text_dim(), tw);
     icon_at(ui, pos2(arrow + 10.0, rect.center().y), icon::CHEVRON_RIGHT, 16.0, theme::text_faint());
-    let yw = status - ytx - 16.0;
-    let (label, dot, fg) = match result {
-        Search::Pending => (crate::tr!("transfer-searching"), theme::glass(0.2), theme::text_dim()),
-        Search::Found(_) => (crate::tr!("transfer-matched"), theme::text(), theme::text()),
-        Search::Unsure(_) => (crate::tr!("transfer-needs-review"), accent, accent),
-        Search::Missing => (crate::tr!("transfer-not-found"), theme::text_faint(), theme::text_dim()),
-        Search::Skipped => (crate::tr!("transfer-skipped"), theme::text_faint(), theme::text_dim()),
-    };
+    let yw = (status - ytx - 16.0).max(60.0);
     match result.track() {
         Some(t) => {
             let img = Rect::from_min_size(pos2(ytx, rect.center().y - 19.0), vec2(38.0, 38.0));
@@ -1200,20 +1302,20 @@ fn song_row(ui: &mut Ui, i: usize, sp: &Track, result: &Search, accent: Color32,
                 ui.painter().rect_filled(img, theme::thumb_radius(), theme::shade(0.45));
                 widgets::play_triangle(ui, img.center(), 7.0, Color32::WHITE);
             }
-            text_at(ui, pos2(img.right() + 10.0, rect.top() + 9.0), &t.title, theme::semibold(13.5), theme::text(), yw - 48.0);
+            text_at(ui, pos2(img.right() + 10.0, rect.top() + 9.0), &t.title, theme::semibold(13.5), theme::text(), (yw - 48.0).max(30.0));
             let meta = match &t.album {
                 Some(a) => format!("{} • {}", t.artist_line(), a.name),
                 None => t.artist_line(),
             };
-            text_at(ui, pos2(img.right() + 10.0, rect.top() + 29.0), &meta, theme::regular(12.0), theme::text_dim(), yw - 48.0);
+            text_at(ui, pos2(img.right() + 10.0, rect.top() + 29.0), &meta, theme::regular(12.0), theme::text_dim(), (yw - 48.0).max(30.0));
         }
         None => {
             let t = if *result == Search::Pending { "" } else { crate::tr!("transfer-no-result") };
-            ui.painter().text(pos2(ytx, rect.center().y), Align2::LEFT_CENTER, t, theme::regular(13.0), theme::text_faint());
+            text_at(ui, pos2(ytx, rect.center().y - 8.0), t, theme::regular(13.0), theme::text_faint(), yw);
         }
     }
     ui.painter().circle_filled(pos2(status + 4.0, rect.center().y), 4.0, dot);
-    ui.painter().text(pos2(status + 16.0, rect.center().y), Align2::LEFT_CENTER, label, theme::semibold(13.0), fg);
+    text_at(ui, pos2(status + 16.0, rect.center().y - 8.0), label, theme::semibold(13.0), fg, (rect.right() - status - 20.0).max(40.0));
 }
 
 // -------------------------------------------------------------------- 3. review
@@ -1247,26 +1349,48 @@ fn review(app: &mut App, ui: &mut Ui) {
     breadcrumb(app, ui);
     let mut finish = false;
     let mut list = false;
-    ui.horizontal(|ui| {
+    let head_w = ui.available_width();
+    if head_w < 560.0 {
         ui.vertical(|ui| {
-            ui.set_width((ui.available_width() - 300.0).max(200.0));
             ui.add_space(4.0);
             let title = match left {
                 0 => crate::tr!("transfer-reviewed").to_owned(),
                 n => crate::tr!("transfer-check-count", count = fmt_n(n)),
             };
-            ui.label(RichText::new(title).font(theme::bold(28.0)).color(theme::text()));
+            ui.add(egui::Label::new(RichText::new(title).font(theme::bold(24.0)).color(theme::text())).wrap());
             ui.add_space(2.0);
             dim(ui, crate::tr!("transfer-review-intro"));
+            ui.add_space(10.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                if pill(ui, crate::tr!("transfer-all-songs"), Some(icon::CHEVRON_LEFT), false).on_hover_text(crate::tr!("transfer-back-matches")).clicked() {
+                    list = true;
+                }
+                finish = pill(ui, crate::tr!("transfer-keep-rest"), None, false).clicked();
+            });
         });
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            finish = pill(ui, crate::tr!("transfer-keep-rest"), None, false).clicked();
-            ui.add_space(8.0);
-            if pill(ui, crate::tr!("transfer-all-songs"), Some(icon::CHEVRON_LEFT), false).on_hover_text(crate::tr!("transfer-back-matches")).clicked() {
-                list = true;
-            }
+    } else {
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width((ui.available_width() - 300.0).max(200.0));
+                ui.add_space(4.0);
+                let title = match left {
+                    0 => crate::tr!("transfer-reviewed").to_owned(),
+                    n => crate::tr!("transfer-check-count", count = fmt_n(n)),
+                };
+                ui.label(RichText::new(title).font(theme::bold(28.0)).color(theme::text()));
+                ui.add_space(2.0);
+                dim(ui, crate::tr!("transfer-review-intro"));
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                finish = pill(ui, crate::tr!("transfer-keep-rest"), None, false).clicked();
+                ui.add_space(8.0);
+                if pill(ui, crate::tr!("transfer-all-songs"), Some(icon::CHEVRON_LEFT), false).on_hover_text(crate::tr!("transfer-back-matches")).clicked() {
+                    list = true;
+                }
+            });
         });
-    });
+    }
     ui.add_space(12.0);
     let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 6.0), Sense::hover());
     ui.painter().rect_filled(bar, 3.0, theme::glass(0.12));
@@ -1290,7 +1414,8 @@ fn review(app: &mut App, ui: &mut Ui) {
                     // The same height as the card beside it, whatever's in the list.
                     ui.set_height(card_h - 20.0);
                     let matched: Vec<usize> = (0..job.results.len()).filter(|&i| matches!(job.results[i], Search::Found(_))).collect();
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
                         if widgets::chip(ui, &numbered(crate::tr!("transfer-needs-review"), total), !app.xfer.show_matched).clicked() {
                             app.xfer.show_matched = false;
                         }
@@ -1357,30 +1482,33 @@ fn review(app: &mut App, ui: &mut Ui) {
                 let img = Rect::from_min_size(head.min, vec2(64.0, 64.0));
                 paint_cover(ui, img, &spotify_thumbs(&sp.art), 8.0, 1.0);
                 let x = img.right() + 16.0;
-                let tw = head.right() - x;
+                let tw = (head.right() - x).max(40.0);
                 let state = d.decision.map(|decision| match decision {
                     Decision::Skip => crate::tr!("transfer-skipped"),
                     Decision::Keep => crate::tr!("transfer-review-kept"),
                     Decision::Pick(_) => crate::tr!("transfer-review-picked"),
                 }).map_or_else(String::new, |label| format!(" · {label}"));
-                ui.painter().text(pos2(x, head.top() + 1.0), Align2::LEFT_TOP, crate::i18n::upper(&format!("{}{state}", crate::tr!("transfer-on-spotify-index", current = fmt_n(at + 1), total = fmt_n(total)))), theme::bold(11.5), theme::text_faint());
+                let idx_line = crate::i18n::upper(&format!("{}{state}", crate::tr!("transfer-on-spotify-index", current = fmt_n(at + 1), total = fmt_n(total))));
+                text_at(ui, pos2(x, head.top() + 1.0), &idx_line, theme::bold(11.5), theme::text_faint(), tw);
                 text_at(ui, pos2(x, head.top() + 17.0), &sp.name, theme::bold(21.0), theme::text(), tw);
-                let r = text_at(ui, pos2(x, head.top() + 45.0), &sp.artist_line(), theme::regular(14.0), theme::text_dim(), tw - 100.0);
+                let r = text_at(ui, pos2(x, head.top() + 45.0), &sp.artist_line(), theme::regular(14.0), theme::text_dim(), if sp.local { (tw - 100.0).max(40.0) } else { tw });
                 if sp.local {
                     let gx = if sp.artists.is_empty() { x } else { r.right() + 10.0 };
-                    let label = crate::i18n::upper(crate::tr!("transfer-local-file"));
-                    let g = widgets::galley(ui, &label, theme::bold(10.5), theme::text(), 200.0);
-                    tag(ui, pos2(gx + g.size().x + 14.0, head.top() + 54.0), &label, theme::glass(0.14));
+                    let room_tag = (head.right() - gx).max(0.0);
+                    if room_tag >= 36.0 {
+                        let label = crate::i18n::upper(crate::tr!("transfer-local-file"));
+                        let g = widgets::galley(ui, &label, theme::bold(10.5), theme::text(), (room_tag - 14.0).clamp(20.0, 200.0));
+                        tag(ui, pos2((gx + g.size().x + 14.0).min(head.right()), head.top() + 54.0), &label, theme::glass(0.14));
+                    }
                 }
                 ui.add_space(10.0);
                 let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
                 ui.painter().rect_filled(line, 0.0, theme::glass_panel(0.10));
                 ui.add_space(12.0);
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
                     ui.label(RichText::new(crate::i18n::upper(crate::tr!("transfer-pick-youtube-match"))).font(theme::bold(11.5)).color(theme::text_faint()));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        search = pill(ui, crate::tr!("transfer-search-youtube"), Some(icon::SEARCH), false).on_hover_text(crate::tr!("transfer-find-yourself")).clicked();
-                    });
+                    search = pill(ui, crate::tr!("transfer-search-youtube"), Some(icon::SEARCH), false).on_hover_text(crate::tr!("transfer-find-yourself")).clicked();
                 });
                 ui.add_space(8.0);
                 // A fixed height, the same for every song, so the buttons under the list stay
@@ -1398,9 +1526,9 @@ fn review(app: &mut App, ui: &mut Ui) {
                         }
                         if d.loading {
                             ui.add_space(8.0);
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
                                 widgets::loader(ui);
-                                dim(ui, crate::tr!("transfer-searching-versions"));
+                                ui.add(egui::Label::new(RichText::new(crate::tr!("transfer-searching-versions")).font(theme::regular(13.0)).color(theme::text_dim())).wrap());
                             });
                         } else if d.candidates.is_empty() && current_label.is_none() {
                             dim(ui, crate::tr!("transfer-no-match"));
@@ -1412,26 +1540,44 @@ fn review(app: &mut App, ui: &mut Ui) {
                         }
                     });
                 ui.add_space(12.0);
-                ui.horizontal(|ui| {
-                    if pill(ui, crate::tr!("transfer-skip-song"), None, false).on_hover_text(crate::tr!("transfer-skip-tip")).clicked() {
-                        decision = Some(Decision::Skip);
-                    }
-                    ui.add_space(4.0);
-                    if at > 0 && pill(ui, crate::tr!("player-previous-song"), Some(icon::CHEVRON_LEFT), false).clicked() {
-                        back = true;
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let has_current = current.is_some() || current_label.is_some();
-                        let (label, choice) = match picked {
-                            Some(k) if Some(k) != current => (crate::tr!("transfer-use-selected"), Decision::Pick(k)),
-                            _ if has_current => (crate::tr!("transfer-keep-current"), Decision::Keep),
-                            _ => (crate::tr!("transfer-leave-out"), Decision::Skip),
-                        };
-                        if big_button(ui, label, accent, true, 200.0) {
+                let has_current = current.is_some() || current_label.is_some();
+                let (label, choice) = match picked {
+                    Some(k) if Some(k) != current => (crate::tr!("transfer-use-selected"), Decision::Pick(k)),
+                    _ if has_current => (crate::tr!("transfer-keep-current"), Decision::Keep),
+                    _ => (crate::tr!("transfer-leave-out"), Decision::Skip),
+                };
+                if ui.available_width() < 480.0 {
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 8.0;
+                        if big_button(ui, label, accent, true, ui.available_width()) {
                             decision = Some(choice);
                         }
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                            if pill(ui, crate::tr!("transfer-skip-song"), None, false).on_hover_text(crate::tr!("transfer-skip-tip")).clicked() {
+                                decision = Some(Decision::Skip);
+                            }
+                            if at > 0 && pill(ui, crate::tr!("player-previous-song"), Some(icon::CHEVRON_LEFT), false).clicked() {
+                                back = true;
+                            }
+                        });
                     });
-                });
+                } else {
+                    ui.horizontal(|ui| {
+                        if pill(ui, crate::tr!("transfer-skip-song"), None, false).on_hover_text(crate::tr!("transfer-skip-tip")).clicked() {
+                            decision = Some(Decision::Skip);
+                        }
+                        ui.add_space(4.0);
+                        if at > 0 && pill(ui, crate::tr!("player-previous-song"), Some(icon::CHEVRON_LEFT), false).clicked() {
+                            back = true;
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if big_button(ui, label, accent, true, 200.0) {
+                                decision = Some(choice);
+                            }
+                        });
+                    });
+                }
                 ui.add_space(14.0);
             });
         });
@@ -1506,23 +1652,42 @@ pub fn pick_banner(app: &mut App, ui: &mut Ui) -> bool {
         .corner_radius(theme::panel_radius())
         .inner_margin(14)
         .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                let (img, _) = ui.allocate_exact_size(vec2(52.0, 52.0), Sense::hover());
-                paint_cover(ui, img, &spotify_thumbs(&sp.art), 6.0, 1.0);
-                ui.add_space(8.0);
-                let text_w = (ui.available_width() - 200.0).max(120.0);
+            let avail = ui.available_width();
+            ui.set_width(avail);
+            if avail < 420.0 {
                 ui.vertical(|ui| {
-                    ui.set_width(text_w);
-                    ui.label(RichText::new(crate::i18n::upper(crate::tr!("transfer-choosing-for"))).font(theme::bold(11.5)).color(theme::text_faint()));
-                    ui.add(egui::Label::new(RichText::new(format!("{} · {}", sp.name, sp.artist_line())).font(theme::semibold(15.0)).color(theme::text())).truncate());
-                    // Only the search page's covers play; elsewhere the whole row picks.
-                    dim(ui, if matches!(app.page, Page::Search(_)) { crate::tr!("transfer-pick-or-play") } else { crate::tr!("transfer-pick-song") });
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.horizontal(|ui| {
+                        let (img, _) = ui.allocate_exact_size(vec2(52.0, 52.0), Sense::hover());
+                        paint_cover(ui, img, &spotify_thumbs(&sp.art), 6.0, 1.0);
+                        ui.add_space(8.0);
+                        ui.vertical(|ui| {
+                            ui.set_width((ui.available_width() - 4.0).max(80.0));
+                            ui.label(RichText::new(crate::i18n::upper(crate::tr!("transfer-choosing-for"))).font(theme::bold(11.5)).color(theme::text_faint()));
+                            ui.add(egui::Label::new(RichText::new(format!("{} · {}", sp.name, sp.artist_line())).font(theme::semibold(15.0)).color(theme::text())).truncate());
+                            dim(ui, if matches!(app.page, Page::Search(_)) { crate::tr!("transfer-pick-or-play") } else { crate::tr!("transfer-pick-song") });
+                        });
+                    });
+                    ui.add_space(8.0);
                     back = pill(ui, crate::tr!("transfer-back"), Some(icon::CHEVRON_LEFT), false).clicked();
                 });
-            });
+            } else {
+                ui.horizontal(|ui| {
+                    let (img, _) = ui.allocate_exact_size(vec2(52.0, 52.0), Sense::hover());
+                    paint_cover(ui, img, &spotify_thumbs(&sp.art), 6.0, 1.0);
+                    ui.add_space(8.0);
+                    let text_w = (ui.available_width() - 200.0).max(120.0);
+                    ui.vertical(|ui| {
+                        ui.set_width(text_w);
+                        ui.label(RichText::new(crate::i18n::upper(crate::tr!("transfer-choosing-for"))).font(theme::bold(11.5)).color(theme::text_faint()));
+                        ui.add(egui::Label::new(RichText::new(format!("{} · {}", sp.name, sp.artist_line())).font(theme::semibold(15.0)).color(theme::text())).truncate());
+                        // Only the search page's covers play; elsewhere the whole row picks.
+                        dim(ui, if matches!(app.page, Page::Search(_)) { crate::tr!("transfer-pick-or-play") } else { crate::tr!("transfer-pick-song") });
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        back = pill(ui, crate::tr!("transfer-back"), Some(icon::CHEVRON_LEFT), false).clicked();
+                    });
+                });
+            }
         });
     ui.add_space(6.0);
     if back {
@@ -1562,7 +1727,9 @@ impl Setup {
 
 /// One candidate; returns true when it was picked.
 fn candidate_row(ui: &mut Ui, t: &YtTrack, video: bool, current: bool, selected: bool, accent: Color32, acts: &mut Vec<Action>) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::click());
+    let avail = ui.available_width();
+    let narrow = avail < 460.0;
+    let (rect, resp) = ui.allocate_exact_size(vec2(avail, if narrow { 72.0 } else { 52.0 }), Sense::click());
     let resp = named(resp, &t.title).on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
     let s = theme::anim_bool(ui.ctx(), resp.id.with("s"), selected, 0.15);
@@ -1579,25 +1746,49 @@ fn candidate_row(ui: &mut Ui, t: &YtTrack, video: bool, current: bool, selected:
         widgets::play_triangle(ui, img.center(), 8.0, Color32::WHITE);
     }
     let play = named(play, crate::tr!("ui-play")).on_hover_text(crate::tr!("ui-play")).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let x = img.right() + 12.0;
     let mut right = rect.right() - 12.0;
     if let Some(d) = t.duration {
-        ui.painter().text(pos2(right, rect.center().y), Align2::RIGHT_CENTER, super::fmt_time(d), theme::regular(13.0), theme::text_dim());
+        ui.painter().text(pos2(right, if narrow { rect.top() + 16.0 } else { rect.center().y }), Align2::RIGHT_CENTER, super::fmt_time(d), theme::regular(13.0), theme::text_dim());
         right -= if d >= 3600 { 66.0 } else { 52.0 };
     }
-    right = tag(ui, pos2(right, rect.center().y), &crate::i18n::upper(if video { crate::tr!("ui-video") } else { crate::tr!("ui-song") }), theme::glass(if video { 0.16 } else { 0.10 })) - 8.0;
-    if current {
-        right = tag(ui, pos2(right, rect.center().y), &crate::i18n::upper(crate::tr!("transfer-current-pick")), theme::with_alpha(accent, 0.35)) - 8.0;
+    if narrow {
+        let tw = (right - x - 6.0).max(40.0);
+        text_at(ui, pos2(x, rect.top() + 7.0), &t.title, theme::semibold(14.0), theme::text(), tw);
+        let mut meta = t.artist_line();
+        if let Some(a) = &t.album {
+            meta = format!("{meta} • {}", a.name);
+        } else if let Some(p) = t.plays {
+            meta = format!("{meta} • {}", crate::tr!("transfer-views", count = crate::i18n::count(p)));
+        }
+        text_at(ui, pos2(x, rect.top() + 26.0), &meta, theme::regular(12.5), theme::text_dim(), (rect.right() - 12.0 - x).max(40.0));
+        let mut tx = x;
+        let ty = rect.top() + 56.0;
+        let vlabel = crate::i18n::upper(if video { crate::tr!("ui-video") } else { crate::tr!("ui-song") });
+        let vg = widgets::galley(ui, &vlabel, theme::bold(10.5), theme::text(), (rect.right() - 12.0 - tx).max(30.0));
+        let vw = vg.size().x + 14.0;
+        tag(ui, pos2(tx + vw, ty), &vlabel, theme::glass(if video { 0.16 } else { 0.10 }));
+        tx += vw + 6.0;
+        if current && rect.right() - 12.0 - tx > 40.0 {
+            let clabel = crate::i18n::upper(crate::tr!("transfer-current-pick"));
+            let cg = widgets::galley(ui, &clabel, theme::bold(10.5), theme::text(), (rect.right() - 12.0 - tx - 14.0).max(20.0));
+            tag(ui, pos2((tx + cg.size().x + 14.0).min(rect.right() - 12.0), ty), &clabel, theme::with_alpha(accent, 0.35));
+        }
+    } else {
+        right = tag(ui, pos2(right, rect.center().y), &crate::i18n::upper(if video { crate::tr!("ui-video") } else { crate::tr!("ui-song") }), theme::glass(if video { 0.16 } else { 0.10 })) - 8.0;
+        if current {
+            right = tag(ui, pos2(right, rect.center().y), &crate::i18n::upper(crate::tr!("transfer-current-pick")), theme::with_alpha(accent, 0.35)) - 8.0;
+        }
+        let tw = (right - x - 8.0).max(40.0);
+        text_at(ui, pos2(x, rect.top() + 7.0), &t.title, theme::semibold(14.5), theme::text(), tw);
+        let mut meta = t.artist_line();
+        if let Some(a) = &t.album {
+            meta = format!("{meta} • {}", a.name);
+        } else if let Some(p) = t.plays {
+            meta = format!("{meta} • {}", crate::tr!("transfer-views", count = crate::i18n::count(p)));
+        }
+        text_at(ui, pos2(x, rect.top() + 28.0), &meta, theme::regular(13.0), theme::text_dim(), tw);
     }
-    let x = img.right() + 12.0;
-    let tw = right - x - 8.0;
-    text_at(ui, pos2(x, rect.top() + 7.0), &t.title, theme::semibold(14.5), theme::text(), tw);
-    let mut meta = t.artist_line();
-    if let Some(a) = &t.album {
-        meta = format!("{meta} • {}", a.name);
-    } else if let Some(p) = t.plays {
-        meta = format!("{meta} • {}", crate::tr!("transfer-views", count = crate::i18n::count(p)));
-    }
-    text_at(ui, pos2(x, rect.top() + 28.0), &meta, theme::regular(13.0), theme::text_dim(), tw);
     if play.clicked() {
         acts.push(Action::Play(vec![t.clone()], 0));
         return false;
@@ -1737,32 +1928,63 @@ fn done_header(ui: &mut Ui, result: &CompletedTransfer, accent: Color32, actions
         Dest::Liked => format!("{} · {time}", numbered(crate::tr!("transfer-liked"), sum.added)),
         Dest::Playlist(_) => format!("{} · {} · {time}", numbered(crate::tr!("transfer-private-playlists"), sum.playlists.len()), numbered(crate::tr!("nav-songs"), sum.added)),
     };
-    ui.horizontal(|ui| {
-        let (img, _) = ui.allocate_exact_size(vec2(120.0, 120.0), Sense::hover());
-        if result.dest == Dest::Liked {
-            ui.painter().rect_filled(img, theme::corner(10.0), Color32::from_rgb(80, 56, 200));
-            widgets::heart(ui, img.center(), 48.0, 1.0, Color32::WHITE, Color32::WHITE);
-        } else {
-            paint_cover(ui, img, &result.cover, 10.0, 1.0);
-        }
-        ui.add_space(18.0);
+    if ui.available_width() < 680.0 {
         ui.vertical(|ui| {
-            ui.set_width((ui.available_width() - 330.0).max(200.0));
-            ui.add_space(22.0);
-            ui.label(RichText::new(crate::i18n::upper(crate::tr!("transfer-complete"))).font(theme::bold(13.0)).color(accent));
-            ui.add_space(2.0);
-            ui.label(RichText::new(title).font(theme::bold(32.0)).color(theme::text()));
-            ui.add_space(2.0);
-            ui.label(RichText::new(&line).font(theme::regular(14.0)).color(theme::text_dim()));
+            ui.horizontal(|ui| {
+                let (img, _) = ui.allocate_exact_size(vec2(84.0, 84.0), Sense::hover());
+                if result.dest == Dest::Liked {
+                    ui.painter().rect_filled(img, theme::corner(10.0), Color32::from_rgb(80, 56, 200));
+                    widgets::heart(ui, img.center(), 36.0, 1.0, Color32::WHITE, Color32::WHITE);
+                } else {
+                    paint_cover(ui, img, &result.cover, 10.0, 1.0);
+                }
+                ui.add_space(14.0);
+                ui.vertical(|ui| {
+                    ui.set_width(ui.available_width().max(80.0));
+                    ui.label(RichText::new(crate::i18n::upper(crate::tr!("transfer-complete"))).font(theme::bold(12.0)).color(accent));
+                    ui.add_space(2.0);
+                    ui.add(egui::Label::new(RichText::new(title).font(theme::bold(24.0)).color(theme::text())).wrap());
+                    ui.add_space(2.0);
+                    ui.add(egui::Label::new(RichText::new(&line).font(theme::regular(13.5)).color(theme::text_dim())).wrap());
+                });
+            });
+            ui.add_space(12.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                if sum.playlists.len() <= 1 {
+                    done_links(ui, result, actions);
+                }
+                another = pill(ui, crate::tr!("transfer-another"), None, false).clicked();
+            });
         });
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            another = pill(ui, crate::tr!("transfer-another"), None, false).clicked();
-            ui.add_space(8.0);
-            if sum.playlists.len() <= 1 {
-                done_links(ui, result, actions);
+    } else {
+        ui.horizontal(|ui| {
+            let (img, _) = ui.allocate_exact_size(vec2(120.0, 120.0), Sense::hover());
+            if result.dest == Dest::Liked {
+                ui.painter().rect_filled(img, theme::corner(10.0), Color32::from_rgb(80, 56, 200));
+                widgets::heart(ui, img.center(), 48.0, 1.0, Color32::WHITE, Color32::WHITE);
+            } else {
+                paint_cover(ui, img, &result.cover, 10.0, 1.0);
             }
+            ui.add_space(18.0);
+            ui.vertical(|ui| {
+                ui.set_width((ui.available_width() - 330.0).max(200.0));
+                ui.add_space(22.0);
+                ui.label(RichText::new(crate::i18n::upper(crate::tr!("transfer-complete"))).font(theme::bold(13.0)).color(accent));
+                ui.add_space(2.0);
+                ui.label(RichText::new(title).font(theme::bold(32.0)).color(theme::text()));
+                ui.add_space(2.0);
+                ui.label(RichText::new(&line).font(theme::regular(14.0)).color(theme::text_dim()));
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                another = pill(ui, crate::tr!("transfer-another"), None, false).clicked();
+                ui.add_space(8.0);
+                if sum.playlists.len() <= 1 {
+                    done_links(ui, result, actions);
+                }
+            });
         });
-    });
+    }
     if sum.playlists.len() > 1 {
         ui.horizontal_wrapped(|ui| done_links(ui, result, actions));
     }
@@ -1804,29 +2026,38 @@ fn done_missed(ui: &mut Ui, missed: &[(Track, NotAdded)], copy: &mut Option<Stri
     if !missed.is_empty() {
         egui::Frame::new().fill(theme::glass_panel(0.04)).corner_radius(theme::panel_radius()).inner_margin(egui::Margin::symmetric(16, 12)).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
                 ui.label(RichText::new(crate::i18n::upper(&numbered(crate::tr!("transfer-not-added"), missed.len()))).font(theme::bold(11.5)).color(theme::text_faint()));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if pill(ui, crate::tr!("transfer-copy-list"), None, false).clicked() {
-                        *copy = Some(missed.iter().map(|(t, _)| format!("{} - {}", t.name, t.artist_line())).collect::<Vec<_>>().join("\n"));
-                    }
-                });
+                if pill(ui, crate::tr!("transfer-copy-list"), None, false).clicked() {
+                    *copy = Some(missed.iter().map(|(t, _)| format!("{} - {}", t.name, t.artist_line())).collect::<Vec<_>>().join("\n"));
+                }
             });
             ui.add_space(6.0);
             widgets::visible_rows(ui, missed.len(), |ui, k| {
                 let (t, why) = &missed[k];
-                let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::hover());
+                let avail = ui.available_width();
+                let narrow = avail < 500.0;
+                let (rect, _) = ui.allocate_exact_size(vec2(avail, 56.0), Sense::hover());
                 let img = Rect::from_min_size(pos2(rect.left() + 4.0, rect.center().y - 18.0), vec2(36.0, 36.0));
                 paint_cover(ui, img, &spotify_thumbs(&t.art), 4.0, 1.0);
-                let tw = rect.width() - 340.0;
+                let btn_w = widgets::pill_width(ui, crate::tr!("settings-search"), Some(icon::SEARCH));
+                let tw = if narrow {
+                    (rect.right() - btn_w - 10.0 - (img.right() + 12.0)).max(40.0)
+                } else {
+                    (rect.width() - 340.0).max(40.0)
+                };
                 text_at(ui, pos2(img.right() + 12.0, rect.top() + 9.0), &t.name, theme::semibold(13.5), theme::text(), tw);
-                text_at(ui, pos2(img.right() + 12.0, rect.top() + 29.0), &t.artist_line(), theme::regular(12.0), theme::text_dim(), tw);
+                let sub = if narrow { format!("{} · {}", t.artist_line(), why.label()) } else { t.artist_line() };
+                text_at(ui, pos2(img.right() + 12.0, rect.top() + 29.0), &sub, theme::regular(12.0), theme::text_dim(), tw);
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::right_to_left(egui::Align::Center)));
                 if pill(&mut child, crate::tr!("settings-search"), Some(icon::SEARCH), false).clicked() {
                     *search = Some(format!("{} {}", t.name, t.artist_line()));
                 }
-                child.add_space(14.0);
-                child.label(RichText::new(why.label()).font(theme::regular(13.0)).color(theme::text_dim()));
+                if !narrow {
+                    child.add_space(14.0);
+                    child.label(RichText::new(why.label()).font(theme::regular(13.0)).color(theme::text_dim()));
+                }
             });
         });
     }
@@ -1875,18 +2106,35 @@ pub fn settings_section(app: &mut App, ui: &mut Ui) {
             return;
         }
         let w = ui.available_width();
-        let (rect, _) = ui.allocate_exact_size(vec2(w, 78.0), Sense::hover());
-        let b = Rect::from_min_size(pos2(rect.left(), rect.center().y - 22.0), vec2(44.0, 44.0));
-        badge(ui, b);
-        let x = b.right() + 16.0;
-        let tw = rect.right() - x - 120.0;
-        ui.painter().text(pos2(x, rect.center().y - 10.0), Align2::LEFT_CENTER, crate::tr!("transfer-title"), theme::semibold(14.5), theme::text());
-        let intro = crate::tr!("transfer-intro");
-        let g = widgets::galley_wrapped(ui, intro, theme::regular(12.5), theme::text_dim(), tw, 2);
-        let pos = pos2(x, rect.center().y + 2.0);
-        widgets::galley_tipped(ui, pos, g, theme::text_dim(), intro);
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::right_to_left(egui::Align::Center)));
-        open = pill(&mut child, crate::tr!("settings-open"), None, true).clicked();
+        if w < 360.0 {
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                let (b, _) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::hover());
+                badge(ui, b);
+                ui.add_space(12.0);
+                ui.vertical(|ui| {
+                    ui.set_width((ui.available_width() - 4.0).max(60.0));
+                    ui.add(egui::Label::new(RichText::new(crate::tr!("transfer-title")).font(theme::semibold(14.5)).color(theme::text())).wrap());
+                    ui.add(egui::Label::new(RichText::new(crate::tr!("transfer-intro")).font(theme::regular(12.5)).color(theme::text_dim())).wrap());
+                });
+            });
+            ui.add_space(10.0);
+            open = pill(ui, crate::tr!("settings-open"), None, true).clicked();
+            ui.add_space(10.0);
+        } else {
+            let (rect, _) = ui.allocate_exact_size(vec2(w, 78.0), Sense::hover());
+            let b = Rect::from_min_size(pos2(rect.left(), rect.center().y - 22.0), vec2(44.0, 44.0));
+            badge(ui, b);
+            let x = b.right() + 16.0;
+            let tw = (rect.right() - x - 120.0).max(40.0);
+            text_at(ui, pos2(x, rect.center().y - 18.0), crate::tr!("transfer-title"), theme::semibold(14.5), theme::text(), tw);
+            let intro = crate::tr!("transfer-intro");
+            let g = widgets::galley_wrapped(ui, intro, theme::regular(12.5), theme::text_dim(), tw, 2);
+            let pos = pos2(x, rect.center().y + 2.0);
+            widgets::galley_tipped(ui, pos, g, theme::text_dim(), intro);
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::right_to_left(egui::Align::Center)));
+            open = pill(&mut child, crate::tr!("settings-open"), None, true).clicked();
+        }
         super::pages::divider(ui);
         spotify_account_row(app, ui, &account, false);
         super::pages::divider(ui);
