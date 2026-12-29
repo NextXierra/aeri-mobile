@@ -3398,8 +3398,11 @@ pub fn mobile_bottom_nav(app: &mut App, ui: &mut Ui) {
         }
         let fg = theme::lerp_color(theme::text_dim(), if selected { accent } else { theme::text() }, (s + h * 0.6).min(1.0));
         icon_at(ui, icon_center, glyph, 20.0, fg);
-        let font = if selected { theme::semibold(10.5) } else { theme::regular(10.5) };
-        let g = widgets::galley_based(ui, label, font, Color32::PLACEHOLDER, (col_w - 6.0).max(20.0), widgets::ui_base());
+        let max_w = (col_w - 6.0).max(20.0);
+        let size_for = |sz: f32| if selected { theme::semibold(sz) } else { theme::regular(sz) };
+        let wide = widgets::galley_based(ui, label, size_for(10.5), Color32::PLACEHOLDER, 10_000.0, widgets::ui_base()).size().x;
+        let sz = if wide > max_w { (10.5 * max_w / wide).max(8.0) } else { 10.5 };
+        let g = widgets::galley_based(ui, label, size_for(sz), Color32::PLACEHOLDER, max_w, widgets::ui_base());
         ui.painter().galley(pos2(rect.center().x - g.size().x / 2.0, rect.top() + 36.0), g, fg);
         if resp.clicked() {
             go_to = Some(page);

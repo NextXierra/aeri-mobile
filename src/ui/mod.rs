@@ -3472,7 +3472,8 @@ impl eframe::App for App {
                 egui::Panel::top("android-safe-top").resizable(false).exact_size(safe_insets.top).frame(clear).show_separator_line(false).show(ui, |_| {});
             }
             if safe_insets.bottom > 0.0 {
-                egui::Panel::bottom("android-safe-bottom").resizable(false).exact_size(safe_insets.bottom).frame(clear).show_separator_line(false).show(ui, |_| {});
+                let foot = if mobile_portrait(&ctx) && !self.fullscreen && !bar_light { egui::Frame::new().fill(egui::Color32::BLACK) } else { clear };
+                egui::Panel::bottom("android-safe-bottom").resizable(false).exact_size(safe_insets.bottom).frame(foot).show_separator_line(false).show(ui, |_| {});
             }
             if safe_insets.left > 0.0 {
                 egui::Panel::left("android-safe-left").resizable(false).exact_size(safe_insets.left).frame(clear).show_separator_line(false).show(ui, |_| {});
@@ -3536,6 +3537,8 @@ impl eframe::App for App {
         if mobile_portrait && !self.fullscreen && !covered {
             let pages = theme::set_mode(&ctx, bar_light);
             let nav_fill = shell::bar_fill(shell::flat_bar_color(self), look, 0.94);
+            #[cfg(target_os = "android")]
+            let nav_fill = if bar_light { nav_fill } else { egui::Color32::BLACK };
             egui::Panel::bottom("mobile-nav")
                 .resizable(false)
                 .exact_size(shell::MOBILE_NAV_H)
