@@ -21,7 +21,7 @@ name: Release
 # reads those; the latest release is never one of them. Only the newest few are kept.
 on:
   push:
-    tags: ["v*"]
+    tags: ["v*", "!v*-mobile.*"]
   schedule:
     # Off the hour: GitHub delays or drops scheduled runs near it.
     - cron: "47 23 * * *"
