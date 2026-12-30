@@ -1176,7 +1176,7 @@ impl App {
                     self.prefetch_next();
                 }
             }
-            Resp::PlayError { generation, msg, offer_backup_at, without_premium } => self.on_play_error(generation, msg, offer_backup_at, without_premium),
+            Resp::PlayError { generation, msg, offer_backup_at, without_premium, retryable } => self.on_play_error(generation, msg, offer_backup_at, without_premium, retryable),
             Resp::ServerQueue(q) => self.adopt_server_queue(q),
             Resp::Account { name, photo } => {
                 self.account_name = name.or(self.account_name.take());
@@ -1477,8 +1477,8 @@ impl App {
         self.toast(message);
     }
 
-    /// A song couldn't play: skip it, or stop when skipping can't help.
-    fn on_play_error(&mut self, generation: u64, msg: String, offer_backup_at: Option<Duration>, without_premium: bool) {
+    /// A song couldn't play: retry transient network errors, skip unplayable ones, or stop when skipping can't help.
+    fn on_play_error(&mut self, generation: u64, msg: String, offer_backup_at: Option<Duration>, without_premium: bool, retryable: bool) {
         if generation == self.generation {
             self.phones_song_failed();
             // A preview it was to take over doesn't play on without it.
@@ -1488,15 +1488,14 @@ impl App {
             if offer_backup_at.is_some_and(|at| self.offer_backup_stream(at)) {
                 return;
             }
-            // Broken off, not moved on from, when it's skipped below.
-            self.listening.end(crate::history::End::Stopped);
-            self.buffering = false;
             let title = self.current().map(|t| t.title.clone()).unwrap_or_default();
-            let has_next = !self.queue.at_end() && self.queue.index.is_some();
             // Skipping can't help when the account or the connection is the problem: the
             // rest of an album like this needs it too. Stop on the song instead.
             if let Some(block) = account_block(&msg, self.logged_in) {
+                self.listening.end(crate::history::End::Stopped);
+                self.buffering = false;
                 self.skip_streak = 0;
+                self.retry_play = None;
                 self.toast(match block {
                     AccountBlock::Connection => crate::tr!("status-track-failed", title = title.as_str(), reason = msg.as_str()),
                     AccountBlock::Premium => crate::tr!("status-play-premium", title = title.as_str()),
@@ -1504,6 +1503,14 @@ impl App {
                 });
                 return;
             }
+            if retryable && !self.jam.guest() {
+                self.recover_network(self.starting_at, &msg);
+                return;
+            }
+            // Broken off, not moved on from, when it's skipped below.
+            self.listening.end(crate::history::End::Stopped);
+            self.buffering = false;
+            let has_next = !self.queue.at_end() && self.queue.index.is_some();
             let upload = self.current().is_some_and(crate::ytm::is_upload);
             let reason = failure_reason(&msg, upload, without_premium && self.logged_in);
             if has_next && !self.jam.guest() && self.skip_streak < MAX_SKIPS {

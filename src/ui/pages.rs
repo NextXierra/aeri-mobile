@@ -535,9 +535,17 @@ fn find_tools(ui: &mut Ui, find: &mut ListFind, sel: &mut Selection, page: &Page
 /// at its right end, the box as wide as that leaves. No row at all with neither to show.
 #[allow(clippy::too_many_arguments)]
 fn find_row(ui: &mut Ui, find: &mut ListFind, sel: &mut Selection, page: &Page, tracks: &[Track], saved: &[PlaylistSort], busy: bool, sorting: bool, acts: &mut Vec<Action>) {
+    if find_row_body(ui, find, sel, page, tracks, saved, busy, sorting, acts) {
+        ui.add_space(16.0);
+    }
+}
+
+/// [`find_row`] without trailing bottom spacing; returns whether a row was drawn.
+#[allow(clippy::too_many_arguments)]
+fn find_row_body(ui: &mut Ui, find: &mut ListFind, sel: &mut Selection, page: &Page, tracks: &[Track], saved: &[PlaylistSort], busy: bool, sorting: bool, acts: &mut Vec<Action>) -> bool {
     let (sorts, finds) = (!sort_options(page).is_empty() && !find.holding(page), find.shows(page, tracks));
     if !sorts && !finds {
-        return;
+        return false;
     }
     let compact = finds && ui.available_width() < super::find::BOX_W + SORT_W;
     ui.allocate_ui_with_layout(vec2(ui.available_width(), 38.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -548,7 +556,65 @@ fn find_row(ui: &mut Ui, find: &mut ListFind, sel: &mut Selection, page: &Page, 
         }
         find_field(ui, find, sel, page, tracks, f32::INFINITY);
     });
-    ui.add_space(16.0);
+    true
+}
+
+/// Narrow/portrait Library track-list controls.
+/// - Empty list: only `actions` (if `has_actions`), no Sort pill.
+/// - Non-empty without Find (< 12 songs): `actions` left and Sort right on one row.
+/// - With Find (>= 12 songs or active search): `actions` row, then full-width Find + icon Sort row.
+fn narrow_list_controls(
+    ui: &mut Ui,
+    find: &mut ListFind,
+    sel: &mut Selection,
+    page: &Page,
+    tracks: &[Track],
+    has_actions: bool,
+    actions: impl FnOnce(&mut Ui, &mut ListFind, &mut Selection),
+) {
+    let shows_find = find.shows(page, tracks);
+    let shows_sort = !tracks.is_empty() && !sort_options(page).is_empty() && !find.holding(page);
+    if !shows_find && shows_sort {
+        if has_actions {
+            let need_full = sort_pill_width(ui, find, page) + 8.0;
+            let mut drew_sort = false;
+            ui.allocate_ui_with_layout(vec2(ui.available_width(), 38.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                actions(ui, find, sel);
+                let room = ui.available_width();
+                if room >= 46.0 {
+                    let compact = room < need_full;
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        sort_pill(ui, find, page, compact);
+                    });
+                    drew_sort = true;
+                }
+            });
+            if !drew_sort {
+                ui.add_space(8.0);
+                ui.allocate_ui_with_layout(vec2(ui.available_width(), 38.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    sort_pill(ui, find, page, false);
+                });
+            }
+        } else {
+            ui.allocate_ui_with_layout(vec2(ui.available_width(), 38.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                sort_pill(ui, find, page, false);
+            });
+        }
+        return;
+    }
+    if has_actions {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+            actions(ui, find, sel);
+        });
+        if shows_find {
+            ui.add_space(8.0);
+        }
+    }
+    if shows_find {
+        find_row_body(ui, find, sel, page, tracks, &[], false, false, &mut Vec::new());
+    }
 }
 
 /// What's looked for changing leaves no picks behind that can't be seen.
@@ -561,6 +627,20 @@ fn find_field(ui: &mut Ui, find: &mut ListFind, sel: &mut Selection, page: &Page
 
 /// The room [`sort_pill`] takes, at its widest.
 const SORT_W: f32 = 175.0;
+
+fn sort_pill_label(find: &ListFind, page: &Page, options: &[(Sort, &'static str)]) -> String {
+    let now = find.sort(page);
+    match options.iter().find(|(s, _)| *s == now && now != Sort::Default) {
+        Some((_, name)) => tr!("ui-sort-by", name = *name),
+        None => crate::tr!("ui-sort").to_owned(),
+    }
+}
+
+fn sort_pill_width(ui: &Ui, find: &ListFind, page: &Page) -> f32 {
+    let options = sort_options(page);
+    let label = sort_pill_label(find, page, &options);
+    widgets::pill_width(ui, &label, None)
+}
 
 /// The orders `page`'s list can be shown in, its own order first. None for an album, which
 /// keeps its track order.
@@ -2182,7 +2262,13 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         });
         if !beside && !compact {
             ui.add_space(10.0);
-            find_tools(ui, find, selection, page, tracks, &c.sorts, busy, sorting, acts, false);
+            if stacked {
+                if !tracks.is_empty() {
+                    find_row_body(ui, find, selection, page, tracks, &c.sorts, busy, sorting, acts);
+                }
+            } else {
+                find_tools(ui, find, selection, page, tracks, &c.sorts, busy, sorting, acts, false);
+            }
         }
     };
     if stacked {
@@ -2205,7 +2291,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         });
     }
     ui.add_space(26.0);
-    if app.compact_collection_actions {
+    if app.compact_collection_actions && !tracks.is_empty() {
         find_row(ui, &mut app.find, &mut app.selection, &app.page, tracks, &c.sorts, busy, sorting, acts);
     }
     let number = |i: usize, t: &Track| is_album.then(|| t.track_nr.map_or(i + 1, |n| n as usize));
@@ -2612,15 +2698,13 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
             let Some(h) = &app.history else { return };
             if ui.available_width() < 760.0 {
                 if !h.tracks.is_empty() {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                    narrow_list_controls(ui, &mut app.find, &mut app.selection, &app.page, &h.tracks, true, |ui, _, _| {
                         if pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() {
                             app.actions.push(Action::Shuffle(h.tracks.clone()));
                         }
                     });
                     ui.add_space(8.0);
                 }
-                find_row(ui, &mut app.find, &mut app.selection, &app.page, &h.tracks, &[], false, false, &mut app.actions);
             } else {
                 ui.horizontal(|ui| {
                     if !h.tracks.is_empty() && pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() {
@@ -2628,8 +2712,8 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                     }
                     find_box_right(ui, &mut app.find, &mut app.selection, &app.page, &h.tracks);
                 });
+                ui.add_space(8.0);
             }
-            ui.add_space(8.0);
             list(ui, &rows, &app.liked, &h.tracks, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album: None, playlist_numbers: false }, &mut app.actions);
             let mut load = false;
             if h.pages.more() {
@@ -2644,22 +2728,25 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
         }
         LibTab::Uploads => {
             if ui.available_width() < 760.0 {
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-                    if pill(ui, crate::tr!("nav-upload-music"), Some(icon::UPLOAD), true).clicked() {
-                        app.pick_uploads(ui.ctx());
-                    }
-                    if app.uploads.as_ref().is_some_and(|u| !u.is_empty()) {
-                        if pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() {
-                            app.actions.push(Action::Shuffle(app.uploads.clone().unwrap_or_default()));
+                let mut pick = false;
+                {
+                    let tracks = app.uploads.as_deref().unwrap_or(&[]);
+                    let has_songs = !tracks.is_empty();
+                    narrow_list_controls(ui, &mut app.find, &mut app.selection, &app.page, tracks, true, |ui, _, sel| {
+                        if pill(ui, crate::tr!("nav-upload-music"), Some(icon::UPLOAD), true).clicked() {
+                            pick = true;
                         }
-                        // Picked songs download together from the selection bar.
-                        select_pill(ui, &mut app.selection, &app.page);
-                    }
-                });
-                if let Some(up) = &app.uploads {
-                    ui.add_space(8.0);
-                    find_row(ui, &mut app.find, &mut app.selection, &app.page, up, &[], false, false, &mut app.actions);
+                        if has_songs {
+                            if pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() {
+                                app.actions.push(Action::Shuffle(tracks.to_vec()));
+                            }
+                            // Picked songs download together from the selection bar.
+                            select_pill(ui, sel, &app.page);
+                        }
+                    });
+                }
+                if pick {
+                    app.pick_uploads(ui.ctx());
                 }
             } else {
                 ui.horizontal(|ui| {
@@ -2673,7 +2760,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                         // Picked songs download together from the selection bar.
                         select_pill(ui, &mut app.selection, &app.page);
                     }
-                    if let Some(up) = &app.uploads {
+                    if let Some(up) = &app.uploads && !up.is_empty() {
                         find_box_right(ui, &mut app.find, &mut app.selection, &app.page, up);
                     }
                 });
@@ -2699,18 +2786,15 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
             };
             if !songs.is_empty() {
                 if ui.available_width() < 760.0 {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                    narrow_list_controls(ui, &mut app.find, &mut app.selection, &app.page, songs, true, |ui, find, sel| {
                         if pill(ui, crate::tr!("ui-play"), Some(icon::PLAY), true).clicked() {
-                            app.actions.push(play_all(&app.find, &app.page, songs));
+                            app.actions.push(play_all(find, &app.page, songs));
                         }
                         if pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() {
                             app.actions.push(Action::Shuffle(songs.clone()));
                         }
-                        select_pill(ui, &mut app.selection, &app.page);
+                        select_pill(ui, sel, &app.page);
                     });
-                    ui.add_space(8.0);
-                    find_row(ui, &mut app.find, &mut app.selection, &app.page, songs, &[], false, false, &mut app.actions);
                 } else {
                     ui.horizontal(|ui| {
                         if pill(ui, crate::tr!("ui-play"), Some(icon::PLAY), true).clicked() {
@@ -2739,29 +2823,29 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                 return;
             }
             let Some(songs) = &app.downloads else { return };
+            let has_actions = !songs.is_empty() || !cfg!(target_os = "android");
             if ui.available_width() < 760.0 {
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-                    if !songs.is_empty() {
-                        if pill(ui, crate::tr!("ui-play"), Some(icon::PLAY), true).clicked() {
-                            app.actions.push(play_all(&app.find, &app.page, songs));
+                if has_actions {
+                    narrow_list_controls(ui, &mut app.find, &mut app.selection, &app.page, songs, has_actions, |ui, find, sel| {
+                        if !songs.is_empty() {
+                            if pill(ui, crate::tr!("ui-play"), Some(icon::PLAY), true).clicked() {
+                                app.actions.push(play_all(find, &app.page, songs));
+                            }
+                            if pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() {
+                                app.actions.push(Action::Shuffle(songs.clone()));
+                            }
                         }
-                        if pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() {
-                            app.actions.push(Action::Shuffle(songs.clone()));
+                        #[cfg(not(target_os = "android"))]
+                        if pill(ui, crate::tr!("nav-open-folder"), Some(icon::FOLDER_OPEN), false).clicked() {
+                            crate::downloads::open_folder();
                         }
-                    }
-                    if pill(ui, crate::tr!("nav-open-folder"), Some(icon::FOLDER_OPEN), false).clicked() {
-                        crate::downloads::open_folder();
-                    }
-                    if !songs.is_empty() {
-                        select_pill(ui, &mut app.selection, &app.page);
-                    }
-                });
-                if !songs.is_empty() {
-                    ui.add_space(8.0);
-                    find_row(ui, &mut app.find, &mut app.selection, &app.page, songs, &[], false, false, &mut app.actions);
+                        if !songs.is_empty() {
+                            select_pill(ui, sel, &app.page);
+                        }
+                    });
+                    ui.add_space(6.0);
                 }
-            } else {
+            } else if has_actions {
                 ui.horizontal(|ui| {
                     if !songs.is_empty() {
                         if pill(ui, crate::tr!("ui-play"), Some(icon::PLAY), true).clicked() {
@@ -2771,6 +2855,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                             app.actions.push(Action::Shuffle(songs.clone()));
                         }
                     }
+                    #[cfg(not(target_os = "android"))]
                     if pill(ui, crate::tr!("nav-open-folder"), Some(icon::FOLDER_OPEN), false).clicked() {
                         crate::downloads::open_folder();
                     }
@@ -2779,6 +2864,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                         find_box_right(ui, &mut app.find, &mut app.selection, &app.page, songs);
                     }
                 });
+                ui.add_space(6.0);
             }
             // Side by side, as many to a line as fit at 280 wide or more.
             let mut cancel = None;
@@ -2799,7 +2885,6 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
             if let Some(key) = cancel {
                 app.actions.push(Action::CancelDownload(key));
             }
-            ui.add_space(6.0);
             ui.label(
                 RichText::new(crate::tr!("nav-offline-downloads"))
                     .font(theme::regular(13.0))
@@ -2830,18 +2915,15 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
             }
             if !liked.is_empty() {
                 if ui.available_width() < 760.0 {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                    narrow_list_controls(ui, &mut app.find, &mut app.selection, &app.page, liked, true, |ui, find, sel| {
                         if pill(ui, crate::tr!("ui-play"), Some(icon::PLAY), true).clicked() {
-                            app.actions.push(play_all(&app.find, &app.page, liked));
+                            app.actions.push(play_all(find, &app.page, liked));
                         }
                         if pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() {
                             app.actions.push(Action::Shuffle(liked.clone()));
                         }
-                        select_pill(ui, &mut app.selection, &app.page);
+                        select_pill(ui, sel, &app.page);
                     });
-                    ui.add_space(8.0);
-                    find_row(ui, &mut app.find, &mut app.selection, &app.page, liked, &[], false, false, &mut app.actions);
                 } else {
                     ui.horizontal(|ui| {
                         if pill(ui, crate::tr!("ui-play"), Some(icon::PLAY), true).clicked() {
@@ -2875,27 +2957,20 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                 LibTab::Songs | LibTab::Saved | LibTab::History | LibTab::Uploads | LibTab::Downloads | LibTab::Cached => unreachable!(),
             };
             let page = &app.page;
-            if ui.available_width() < 520.0 {
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+            if tab == LibTab::Playlists || !cards.is_empty() {
+                let need_full = sort_pill_width(ui, &app.find, page) + 8.0;
+                ui.allocate_ui_with_layout(vec2(ui.available_width(), 38.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
                     if tab == LibTab::Playlists && pill(ui, crate::tr!("ui-new-playlist"), None, false).clicked() {
                         app.actions.push(Action::NewPlaylist(Vec::new()));
                     }
                     if !cards.is_empty() {
-                        sort_pill(ui, &mut app.find, page, false);
+                        let compact = tab == LibTab::Playlists && ui.available_width() < need_full;
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| sort_pill(ui, &mut app.find, page, compact));
                     }
                 });
-            } else {
-                ui.horizontal(|ui| {
-                    if tab == LibTab::Playlists && pill(ui, crate::tr!("ui-new-playlist"), None, false).clicked() {
-                        app.actions.push(Action::NewPlaylist(Vec::new()));
-                    }
-                    if !cards.is_empty() {
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| sort_pill(ui, &mut app.find, page, false));
-                    }
-                });
+                ui.add_space(14.0);
             }
-            ui.add_space(14.0);
             // A part that didn't load is empty only for now, so it gets no message.
             let failed = match tab {
                 LibTab::Albums => lib.albums_failed,

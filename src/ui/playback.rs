@@ -838,6 +838,7 @@ impl App {
         self.queue.repeat = super::aerilink::repeat_from(g.repeat);
         self.ended = false;
         self.recoveries = 0;
+        self.retry_play = None;
         // Another song than the one before, though not a new play: nothing of that one's goes on.
         self.listening.end(crate::history::End::Changed);
         self.scrobble = None;
@@ -925,6 +926,40 @@ impl App {
         self.toast(crate::tr!("status-track-disconnected", title = title.as_str()));
     }
 
+    /// Transient network/buffering failure while starting or buffering a song: retry up to
+    /// 3 times with short progressive backoff, then hold on the song without skipping.
+    pub(super) fn recover_network(&mut self, at: Duration, reason: &str) {
+        const MAX_RECOVERIES: u32 = 3;
+        if self.recoveries < MAX_RECOVERIES {
+            self.recoveries += 1;
+            let delay = Duration::from_secs(self.recoveries as u64);
+            log::warn!("buffering failed at {at:?} ({reason}); retrying in {}s (try {}/{MAX_RECOVERIES})", delay.as_secs(), self.recoveries);
+            self.buffering = true;
+            self.starting_at = at;
+            self.retry_play = Some((std::time::Instant::now() + delay, at, at.is_zero()));
+            return;
+        }
+        log::warn!("buffering failed at {at:?} ({reason}); giving up without skipping");
+        self.skip_streak = 0;
+        self.listening.end(crate::history::End::Stopped);
+        self.hold_interrupted_track(at);
+        let title = self.current().map(|t| t.title.clone()).unwrap_or_default();
+        self.toast(crate::tr!("status-track-disconnected", title = title.as_str()));
+    }
+
+    /// Fire a scheduled buffering retry when its backoff deadline arrives.
+    pub(super) fn tick_retry_play(&mut self, ctx: &egui::Context) {
+        if let Some((due, at, report)) = self.retry_play {
+            let now = std::time::Instant::now();
+            if now >= due {
+                self.retry_play = None;
+                self.play_current_at(at, report);
+            } else {
+                ctx.request_repaint_after(due.saturating_duration_since(now));
+            }
+        }
+    }
+
     pub(super) fn offer_backup_stream(&mut self, at: Duration) -> bool {
         use super::BackupPrompt;
         if self.backup_stream || self.backup_prompt == BackupPrompt::Dismissed || self.jam.guest() || self.current().is_none() {
@@ -940,6 +975,7 @@ impl App {
 
     fn hold_interrupted_track(&mut self, at: Duration) {
         // Stop would also reset the position to 0:00.
+        self.retry_play = None;
         self.audio.status.position_ms.store(at.as_millis() as u64, Ordering::Relaxed);
         self.resume_at = Some(at);
         self.buffering = false;
@@ -1143,6 +1179,7 @@ impl App {
         };
         self.queue.started();
         self.clear_staged();
+        self.retry_play = None;
         self.resume_at = None;
         self.resume_counts = false;
         self.ended = false;
@@ -1584,6 +1621,7 @@ impl App {
         // The next song starts from the setting, not the switch's choice of the one before.
         self.video_choice = None;
         self.recoveries = 0;
+        self.retry_play = None;
         self.skip_streak = 0;
         self.resume_at = None;
         self.resume_counts = false;
@@ -1940,6 +1978,7 @@ impl App {
             self.generation = self.alloc_generation();
             self.audio.status.wanted_gen.store(self.generation, Ordering::Relaxed);
             self.audio.send(AudioCmd::Stop);
+            self.retry_play = None;
             self.buffering = false;
             self.seek_drag = None;
             self.resume_at = Some(Duration::ZERO);
@@ -1993,9 +2032,14 @@ impl App {
         if self.toggle_phone() {
             return;
         }
+        if self.retry_play.is_some() {
+            self.call_off_loading(self.starting_at);
+            return;
+        }
         if let Some(at) = self.resume_at {
             // Last session's song, already counted when it started then (unless it was
             // another device's).
+            self.recoveries = 0;
             let report = std::mem::take(&mut self.resume_counts);
             self.play_current_at(at, report);
             return;

@@ -52,8 +52,8 @@ android {
         applicationId = "app.aerimusic.aeri"
         minSdk = 34
         targetSdk = 37
-        versionCode = 4
-        versionName = "0.5.1-mobile.4"
+        versionCode = 5
+        versionName = "0.5.1-mobile.5"
     }
 
     splits {

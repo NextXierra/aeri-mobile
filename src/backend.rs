@@ -800,7 +800,7 @@ pub enum Resp {
     /// Playback for `generation` failed before reaching the audio engine. `without_premium`:
     /// no stream was found, and the signed-in account is known not to have Premium, which
     /// the account's uploads need: what YouTube says of them then reads as any video gone.
-    PlayError { generation: u64, msg: String, offer_backup_at: Option<std::time::Duration>, without_premium: bool },
+    PlayError { generation: u64, msg: String, offer_backup_at: Option<std::time::Duration>, without_premium: bool, retryable: bool },
     /// Play `generation` is the song version of the music video that was asked for
     /// (`None`: that song wouldn't start, and the music video plays after all).
     PlayingAs { generation: u64, listed: String, song: Option<Track> },
@@ -1769,7 +1769,7 @@ impl Backend {
                 Err(e) if e.is_panic() => {
                     log::error!("{what}: request panicked");
                     match (play_gen, subscribe) {
-                        (Some(generation), _) => Some(Resp::PlayError { generation, msg: crate::tr!("backend-unexpected-reply").to_owned(), offer_backup_at: None, without_premium: false }),
+                        (Some(generation), _) => Some(Resp::PlayError { generation, msg: crate::tr!("backend-unexpected-reply").to_owned(), offer_backup_at: None, without_premium: false, retryable: false }),
                         (_, Some((channel_id, on))) => Some(Resp::Subscribed { channel_id, on, ok: false }),
                         _ => (!quiet).then(|| Resp::Error(crate::tr!("backend-error", operation = what, error = crate::tr!("backend-unexpected-reply")))),
                     }
@@ -2300,7 +2300,8 @@ impl Backend {
                         // Only YouTube's "not available" answer, and only as the account that
                         // asked: a switch since then has its own Premium, if any.
                         let without_premium = gone(&e) && self.api.account().is_some() && self.not_premium_as_of(epoch);
-                        Resp::PlayError { generation, msg, offer_backup_at: None, without_premium }
+                        let retryable = retryable_play_error(&e);
+                        Resp::PlayError { generation, msg, offer_backup_at: None, without_premium, retryable }
                     }
                 },
                 Req::VideoStream { video_id, max_height, wanted } => {
@@ -3383,11 +3384,14 @@ impl Backend {
                     this.request(Req::Play { video_id: listed, generation, at, listed_at: at, report, song_of: None, song: None, ask: None });
                 }
                 (None, None) => {
-                    let (msg, offer_backup_at) = match shared2.failure() {
-                        Some(failure) => (failure.reason, failure.offer_backup.then_some(at)),
-                        None => (format!("decode: {e}"), None),
+                    let (msg, offer_backup_at, retryable) = match shared2.failure() {
+                        Some(failure) => {
+                            let retryable = !shared2.refused() && !failure.offer_backup;
+                            (failure.reason, failure.offer_backup.then_some(at), retryable)
+                        }
+                        None => (format!("decode: {e}"), None, false),
                     };
-                    let _ = tx.send(Resp::PlayError { generation, msg, offer_backup_at, without_premium: false });
+                    let _ = tx.send(Resp::PlayError { generation, msg, offer_backup_at, without_premium: false, retryable });
                     wake();
                 }
             },
@@ -3396,11 +3400,7 @@ impl Backend {
     }
 
     fn stream_usable(&self, s: &Arc<Shared>) -> bool {
-        // Only visionOS's own files are what it cuts off: the flag doesn't say a thing of
-        // another source's (a Premium account's, yt-dlp's), which the video, asking visionOS
-        // anonymously, may set it for. Nor one from a source the user has since switched off
-        // or changed (`sources_changed`). Nor a live stream's, opened ahead: it's behind by now.
-        s.error().is_none() && !s.retired() && !s.is_live() && !(self.visionos_hls.load(Ordering::Relaxed) && s.visionos_file() && !s.is_complete())
+        usable_stream(s, self.visionos_hls.load(Ordering::Relaxed))
     }
 
     fn cancel_if_not_current(&self, s: &Arc<Shared>) {
@@ -5673,6 +5673,21 @@ fn right_length(want: Option<u32>, said: Option<u32>, got: Option<std::time::Dur
     }
 }
 
+/// Whether a prefetched or staged buffer may be reused for playback.
+/// Rejects cancelled buffers so a dropped `StreamReader` (e.g. a rejected gapless track)
+/// can never hand a partially downloaded stream to `start_playback`.
+fn usable_stream(s: &Shared, visionos_hls: bool) -> bool {
+    // Only visionOS's own files are what it cuts off: the flag doesn't say a thing of
+    // another source's (a Premium account's, yt-dlp's), which the video, asking visionOS
+    // anonymously, may set it for. Nor one from a source the user has since switched off
+    // or changed (`sources_changed`). Nor a live stream's, opened ahead: it's behind by now.
+    s.error().is_none()
+        && !s.cancelled()
+        && !s.retired()
+        && !s.is_live()
+        && !(visionos_hls && s.visionos_file() && !s.is_complete())
+}
+
 /// Whether a buffer a song has played from may be played from again (a replay): all of
 /// it is there, and it isn't a source's that has been switched off or changed since, or
 /// turned out to be no use as it played (`StreamReader::give_up`). Never a live stream's,
@@ -6677,13 +6692,44 @@ fn gone(e: &anyhow::Error) -> bool {
 /// resolve. Not a server that answered with an error, nor one that's slow, nor a proxy
 /// that answered and wouldn't pass the request on (it wants a sign-in, say): reqwest
 /// counts that as connecting too, and its own error says more.
+fn proxy_refused(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| matches!(c.to_string().as_str(), "tunnel error: proxy authorization required" | "tunnel error: unsuccessful"))
+}
+
 fn unreachable(e: &anyhow::Error) -> bool {
     // A shared yt-dlp failure hides its top error from the chain: it's looked at whole.
     if let Some(shared) = e.chain().find_map(|c| c.downcast_ref::<RunFailed>()) {
         return unreachable(&shared.0);
     }
-    let proxy_said_no = e.chain().any(|c| matches!(c.to_string().as_str(), "tunnel error: proxy authorization required" | "tunnel error: unsuccessful"));
-    !proxy_said_no && e.chain().any(|c| c.downcast_ref::<reqwest::Error>().is_some_and(reqwest::Error::is_connect))
+    !proxy_refused(e) && e.chain().any(|c| c.downcast_ref::<reqwest::Error>().is_some_and(reqwest::Error::is_connect))
+}
+
+/// Whether a playback resolution or open failure is a transient network/timeout/stall
+/// error that should retry on the same song instead of skipping ahead.
+fn retryable_play_error(e: &anyhow::Error) -> bool {
+    if let Some(shared) = e.chain().find_map(|c| c.downcast_ref::<RunFailed>()) {
+        return retryable_play_error(&shared.0);
+    }
+    if proxy_refused(e) {
+        return false;
+    }
+    if unreachable(e) || stream::unreached(e) {
+        return true;
+    }
+    e.chain().any(|c| {
+        c.is::<tv::TimedOut>()
+            || c.downcast_ref::<innertube::Failed>().is_some_and(|f| {
+                f.error.is_timeout()
+                    || f.error.is_connect()
+                    || f.error.status().is_none_or(|s| s.is_server_error() || s.as_u16() == 429)
+            })
+            || c.downcast_ref::<reqwest::Error>().is_some_and(|r| {
+                r.is_timeout()
+                    || r.is_connect()
+                    || r.is_body()
+                    || r.status().is_some_and(|s| s.is_server_error() || s.as_u16() == 429)
+            })
+    })
 }
 
 pub fn art_url(t: &Track) -> Option<String> {
@@ -6890,8 +6936,63 @@ Content-Length: 0
 ").as_bytes()).await;
             });
             let http = reqwest::Client::builder().proxy(reqwest::Proxy::all(format!("http://{addr}")).unwrap()).build().unwrap();
-            let refused = http.get("https://music.youtube.com/").send().await.unwrap_err();
-            assert!(!super::unreachable(&anyhow::Error::new(refused)), "{answer}");
+            let refused = anyhow::Error::new(http.get("https://music.youtube.com/").send().await.unwrap_err());
+            assert!(!super::unreachable(&refused), "{answer}");
+            assert!(!super::retryable_play_error(&refused), "{answer}");
+        }
+    }
+
+    #[tokio::test]
+    async fn retryable_play_error_distinguishes_network_from_permanent_failures() {
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        // Connect refused (no network).
+        let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap();
+        let refused = http.get(format!("http://{closed}/")).send().await.unwrap_err();
+        assert!(super::retryable_play_error(&anyhow::Error::new(refused).context("play")));
+
+        // Timeout.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let _hold = tokio::spawn(async move {
+            let (_s, _) = listener.accept().await.unwrap();
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        });
+        let timed_out = http
+            .get(format!("http://{addr}/"))
+            .timeout(std::time::Duration::from_millis(50))
+            .send()
+            .await
+            .unwrap_err();
+        assert!(super::retryable_play_error(&anyhow::Error::new(timed_out).context("play")));
+        assert!(super::retryable_play_error(&anyhow::Error::new(crate::tv::TimedOut(std::time::Duration::from_secs(8)))));
+
+        // HTTP 503 and 429 are transient; HTTP 403 and 404 are permanent.
+        for (code, expected) in [
+            ("503 Service Unavailable", true),
+            ("429 Too Many Requests", true),
+            ("403 Forbidden", false),
+            ("404 Not Found", false),
+        ] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            tokio::spawn(async move {
+                use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let _ = socket.read(&mut [0; 1024]).await;
+                let _ = socket.write_all(format!("HTTP/1.1 {code}\r\nContent-Length: 0\r\n\r\n").as_bytes()).await;
+            });
+            let err = http.get(format!("http://{addr}/")).send().await.unwrap().error_for_status().unwrap_err();
+            assert_eq!(super::retryable_play_error(&anyhow::Error::new(err)), expected, "{code}");
+        }
+
+        // Permanent playback messages and pure decode errors never retry.
+        for msg in [
+            "Video unavailable",
+            "Sign in to confirm your age",
+            "This video is only available to Music Premium members",
+            "decode: end of stream",
+        ] {
+            assert!(!super::retryable_play_error(&anyhow::anyhow!("{msg}")), "{msg}");
         }
     }
 }
@@ -8897,6 +8998,17 @@ mod own_source_tests {
         let prefetched: StreamSlot = Arc::new(std::sync::Mutex::new(Some(("next".to_owned(), next.clone()))));
         assert!(take_prefetched(&prefetched, "v", Some(current.clone()), |_| true).is_some_and(|s| Arc::ptr_eq(&s, &current)));
         assert!(prefetched.lock().unwrap().as_ref().is_some_and(|(id, s)| id == "next" && Arc::ptr_eq(s, &next)) && !next.cancelled());
+    }
+
+    #[test]
+    fn cancelled_stream_is_not_usable() {
+        let s = Shared::new(1 << 20, 10_000, None, false, true);
+        s.put_for_test(0, bytes::Bytes::from_static(b"head0"));
+        s.put_for_test(1, bytes::Bytes::from_static(b"head1"));
+        assert!(super::usable_stream(&s, false));
+        s.cancel();
+        assert!(s.error().is_none());
+        assert!(!super::usable_stream(&s, false));
     }
 
     /// Repeat one, lined up to follow from the playing song's buffer: not once its source

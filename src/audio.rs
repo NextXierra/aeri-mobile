@@ -2721,6 +2721,7 @@ fn run(
     let mut sleep_rise = None;
     // Where the playing song went silent, for `silent_tail`.
     let mut quiet_from: Option<Duration> = None;
+    let mut ended_quietly = false;
     // Where to carry on from after a pause dropped an AirPlay speaker's buffer.
     let mut rewind: Option<Duration> = None;
     // Paused by an AirPlay 2 speaker pausing itself, which holds what it was sent.
@@ -2876,6 +2877,7 @@ fn run(
                 }
                 length = status.own_duration();
                 quiet_from = None;
+                ended_quietly = false;
                 tail = None;
                 if let Some(old) = shared.replace(s.clone())
                     && !Arc::ptr_eq(&old, &s)
@@ -2923,7 +2925,8 @@ fn run(
                 let rate = next_tempo.song_rate().get();
                 #[cfg(target_os = "android")]
                 if status.dac_bypass.load(Ordering::Relaxed)
-                    && status.mixer_rate().is_some_and(|mr| mr.get() != rate)
+                    && output.negotiated_for_rate > 0
+                    && output.negotiated_for_rate != rate
                 {
                     if shared.as_ref().is_none_or(|c| !Arc::ptr_eq(c, &s)) {
                         s.cancel();
@@ -2972,6 +2975,7 @@ fn run(
                 seekable = false;
                 prepared_seek = start_prepared_seek(&q.shared, false);
                 quiet_from = None;
+                ended_quietly = false;
                 tail = None;
                 ending_sent = false;
                 prepare_sent = false;
@@ -3783,17 +3787,29 @@ fn run(
                     }
                 } else {
                     log::info!("audio: silent from {:?} on, ending the song there", quiet_from);
+                    ended_quietly = true;
                     clear(&mut player, &output);
                 }
             }
             // Paused just before the end, the song's over only once it's played again:
             // the next one mustn't start playing. Nor may it with a command still waiting: it
             // can be that pause, sent as the end of a preview let the song go on.
-            if player.empty() && !status.hushed.load(Ordering::Relaxed) && rx.is_empty() {
+            if player.empty() && !status.hushed.load(Ordering::Relaxed) && rx.is_empty() && !seek_busy.load(Ordering::Acquire) {
                 clear_queued(&mut queued, &mut prepare_sent, true);
-                // A failed download ends the decoder early: that's not the song ending.
+                // A failed download (or one cancelled before all blocks arrived while still
+                // active) ends the decoder early: that's not the song ending.
                 let event = match shared.as_ref().and_then(|s| s.failure()) {
                     Some(failure) => AudioEvent::Interrupted { generation: current, at: song_pos(&song_ms), failure },
+                    None if !ended_quietly
+                        && status.wanted_gen.load(Ordering::Relaxed) == current
+                        && shared.as_ref().is_some_and(|s| !s.is_live() && s.cancelled() && !s.is_complete()) =>
+                    {
+                        AudioEvent::Interrupted {
+                            generation: current,
+                            at: song_pos(&song_ms),
+                            failure: crate::stream::DownloadFailure { reason: "download cancelled".into(), offer_backup: false },
+                        }
+                    }
                     None => AudioEvent::Finished { generation: current },
                 };
                 let _ = events.send(event);

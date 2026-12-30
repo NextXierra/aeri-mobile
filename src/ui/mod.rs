@@ -920,6 +920,8 @@ pub struct App {
     skip_streak: u32,
     /// Times the current song was reopened after its download failed.
     recoveries: u32,
+    /// Delayed retry for a transient network/buffering failure: `(due, at, report)`.
+    retry_play: Option<(std::time::Instant, Duration, bool)>,
     autoplay: bool,
     /// Settings › Playback › Double-click to play songs: single click selects a song row, double-click plays it.
     double_click_to_play: bool,
@@ -1544,7 +1546,8 @@ impl App {
         // drift (`media.rs`, `sync`). Windows and macOS keep it themselves.
         let mpris = (cfg!(all(unix, not(target_os = "macos"))) && playing && self.media.is_some() && !self.is_live())
             .then_some(Duration::from_secs(5));
-        [self.scrobble_wait(), sleep, buffering, jam, mpris].into_iter().flatten().min()
+        let retry = self.retry_play.map(|(due, _, _)| due.saturating_duration_since(std::time::Instant::now()));
+        [self.scrobble_wait(), sleep, buffering, retry, jam, mpris].into_iter().flatten().min()
     }
 
     /// How long the Android background ticker may sleep before checking clock-driven tasks again.
@@ -1564,6 +1567,7 @@ impl App {
     pub fn tick_background(&mut self, ctx: &egui::Context) {
         let now = clock();
         self.pump(ctx, now);
+        self.tick_retry_play(ctx);
         self.sync_history_queue();
         self.sync_sleep();
         self.sync_staged();
@@ -1871,6 +1875,7 @@ impl App {
             starting_at: Duration::ZERO,
             skip_streak: 0,
             recoveries: 0,
+            retry_play: None,
             autoplay: get("autoplay").is_none_or(|v| v == "1"),
             double_click_to_play: get("double_click_to_play").is_some_and(|v| v == "1"),
             queue_up_next: get("queue_up_next").is_some_and(|v| v == "1"),
@@ -3054,6 +3059,7 @@ impl eframe::App for App {
         }
         self.sync_look();
         self.pump(ctx, now);
+        self.tick_retry_play(ctx);
         self.sync_history_queue();
         self.sync_sleep();
         self.sync_staged();
