@@ -1,21 +1,22 @@
 <div align="center">
-  <img src="assets/icon/icon.png" alt="Aeri app icon" width="96">
+  <img src="assets/icon/icon.png" alt="Aeri Mobile app icon" width="96">
   <h1>Aeri Mobile</h1>
-  <p><strong>Native Android port of <a href="https://github.com/grapedjuice/aeri">Aeri</a> — YouTube Music in a fast, native app.</strong></p>
-  <p>Built in Rust with egui and rodio. No Electron, no browser-based player — native rendering and audio playback on Android 14+ as well as desktop.</p>
-  <p>This repository is a fork of <a href="https://github.com/grapedjuice/aeri">grapedjuice/aeri</a> (formerly <code>ytm-rs</code>) bringing Aeri to Android while keeping desktop builds intact.</p>
+  <p><strong>YouTube Music in a native Android app.</strong></p>
+  <p>Built in Rust with egui, rodio, and android-activity. It draws the interface and decodes audio natively on Android 14+.</p>
+  <p>Android port of <a href="https://github.com/grapedjuice/aeri">Aeri</a> by grapedjuice. Desktop builds for Windows, macOS, and Linux live in the upstream repository.</p>
 
   <p>
     <a href="https://github.com/NextXierra/aeri-mobile/releases"><img src="https://img.shields.io/github/v/release/NextXierra/aeri-mobile?include_prereleases&style=flat-square&color=ff4e45" alt="Latest release"></a>
     <a href="https://github.com/NextXierra/aeri-mobile/releases"><img src="https://img.shields.io/github/downloads/NextXierra/aeri-mobile/total?style=flat-square&color=ff4e45" alt="Downloads"></a>
-    <img src="https://img.shields.io/badge/platform-Android%2014%2B%20%7C%20Windows%20%7C%20macOS%20%7C%20Linux-333?style=flat-square" alt="Platforms">
+    <img src="https://img.shields.io/badge/platform-Android%2014%2B%20(API%2034%2B)-333?style=flat-square" alt="Platform: Android 14+ (API 34+)">
     <a href="LICENSE"><img src="https://img.shields.io/github/license/NextXierra/aeri-mobile?style=flat-square&color=333" alt="License: GPL-3.0"></a>
     <a href="https://github.com/grapedjuice/aeri"><img src="https://img.shields.io/badge/upstream-grapedjuice%2Faeri-333?style=flat-square&logo=github" alt="Upstream Aeri"></a>
   </p>
 
   <p>
     <a href="https://github.com/NextXierra/aeri-mobile/releases">Download APK</a> ·
-    <a href="#aeri-mobile-android">Android Features</a> ·
+    <a href="#features">Features</a> ·
+    <a href="#screenshots">Screenshots</a> ·
     <a href="#installation">Installation</a> ·
     <a href="#building-from-source">Build from source</a> ·
     <a href="https://github.com/NextXierra/aeri-mobile/issues">Issues</a> ·
@@ -24,35 +25,25 @@
 </div>
 
 <p align="center">
-  <img src="docs/readme/v3/hero.webp" alt="Aeri playing the cure by Olivia Rodrigo with synced lyrics in the Apple Music theme, in front of the Home page, with the mini player floating over both" width="100%">
+  <img src="docs/readme/mobile/hero.webp" alt="Aeri Mobile on Android showing the Home feed, Now Playing artwork view, and synced Japanese lyrics with romaji and English translation" width="100%">
 </p>
 
-## Aeri Mobile (Android)
+## Why Aeri Mobile
 
-**Aeri Mobile** ports the full native Rust core of [Aeri](https://github.com/grapedjuice/aeri) (`egui` + `rodio` + `android-activity`) to Android without changing the desktop experience:
+Instead of wrapping the YouTube Music website in a WebView, Aeri Mobile runs Aeri's native Rust engine (`egui`, `rodio`, and Symphonia) directly on Android. Only Google and Spotify sign-in screens open a temporary Android WebView.
 
-- **Mobile-adapted interface:** portrait bottom navigation bar, floating mini player, touch scrolling & swipe gestures, full-screen Now Playing with synced karaoke lyrics and animated artwork backgrounds, and safe-area / gesture-bar insets.
-- **Background playback & system media controls:** foreground `MediaPlaybackService` with `MediaSessionCompat`, lock-screen / notification / Control Center / Dynamic Island (HyperIsland) controls, audio focus & ducking, and clean shutdown when swiped away from Recents.
-- **Native Android integration:** soft-keyboard (IME) text input, Google & Spotify sign-in via Android WebView, native storage pickers, and song downloads published into `Music/Aeri`.
-- **Multi-ABI release builds:** signed native release APKs for `arm64-v8a`, `armeabi-v7a`, `x86_64`, and `universal` (Android 14 / API 34+).
-
-## Why Aeri
-
-Most YouTube Music apps are the website running in a hidden browser. Aeri draws everything itself, so it starts quickly, stays light and leaves your memory for everything else.
-
-| | Aeri | YouTube Music in Chrome | Pear Desktop |
-| --- | --- | --- | --- |
-| Memory with a song playing | **~130 MB** | 496 MB | 638 MB |
-| Windows download | **11 MB** | – | 107 MB |
-| Installed size | **36 MB** | – | 397 MB |
-| Runs a web browser inside | No | Yes | Yes |
-
-<sub>Memory with a song playing on the same Windows 11 PC: Aeri 0.3.0, Chrome 155 with one tab and Pear Desktop 3.12.0. Sizes: Aeri 0.3.0 and Pear Desktop 3.12.0.</sub>
+| | Aeri Mobile |
+| --- | --- |
+| Core stack | Rust (`egui`, `rodio`, `android-activity`) |
+| Signed APK size (`arm64-v8a`) | ~29 MB (LTO and stripped) |
+| Minimum version | Android 14 (API 34) |
+| WebView usage | Google and Spotify sign-in screens only |
+| Background audio | Android `MediaPlaybackService` and `MediaSessionCompat` |
+| Offline downloads | Tagged `.m4a`, `.opus`, or `.mp3` published to `Music/Aeri` |
 
 ## Table of contents
 
-- [Aeri Mobile (Android)](#aeri-mobile-android)
-- [Why Aeri](#why-aeri)
+- [Why Aeri Mobile](#why-aeri-mobile)
 - [Features](#features)
 - [Screenshots](#screenshots)
 - [Theme marketplace](#theme-marketplace)
@@ -68,148 +59,82 @@ Most YouTube Music apps are the website running in a hidden browser. Aeri draws 
 ## Features
 
 **Listening**
-- **Your music feed:** Listen again, Quick picks, your mixes (My Supermix, Discover Mix and more) and mood filters, refreshed with the refresh button or F5.
-- **Explore and search:** new releases, charts, and search across songs, albums, artists and playlists. Paste a link from YouTube Music, YouTube or another music service, such as Spotify, to play that song or open that album.
-- **Your library:** liked songs, saved albums and playlists, history and uploads. Upload your own songs from the Uploads tab or by dropping files on the window. Edit your own playlists, with a picture of your own as the cover. Turn on podcasts to see shows and episodes too.
-- **Song lists:** drag songs to reorder the queue and your own playlists, or drop them on a playlist in the sidebar to add them. A find box narrows any list to the songs that match.
-- **Playback:** queue, song radio, shuffle and Smart shuffle (songs like the one playing mixed in), repeat, autoplay, gapless playback, and crossfade that starts where a song's music ends, with the next track prefetched for instant skips. A-B repeat from a seek bar's right-click menu, a sleep timer, Skip silence at the end of a song, and the screen can stay on while music plays.
-- **Sound:** volume normalization, a 10-band equalizer with presets, playback speed that keeps the pitch (or lets it go with the speed, like a record), and transpose.
-- **Play on:** this computer's speakers or headphones, or AirPlay and Chromecast speakers on your network.
-- **Sound quality:** songs play in Opus at about 256 kbps with YouTube Premium, the best stream YouTube offers, and Opus at about 130 kbps without it. Add audio sources of your own in **Settings › Playback › Sources**, and songs play from them when they have them, lossless included. Aeri comes with none.
-- **Songs, not music videos:** an official music video plays as its album recording, without the intros and skits, or switch to the video itself in Now playing.
-- **Skip non-music parts:** jumps over talking, skits and sponsor breaks in music videos, as marked by SponsorBlock.
-- **Recognize song** (experimental): the headphones button in the search box finds the song playing in another app.
-- **Explicit songs:** marked with an E. Turn on Hide explicit songs to leave them out of lists, search, the queue and autoplay, and optionally use YouTube's Restricted Mode as well.
-- **Downloads:** save any song as a tagged `.m4a` (AAC) or `.opus` file with cover art: YouTube's own audio, not re-encoded, at the best quality your account gets, with its lyrics inside (timed as LRC where the source has them). Or have it converted to MP3, which plays everywhere but sounds a little worse. Albums and playlists can each go in their own folder, and a playlist kept downloaded downloads the songs added to it later too. Saved songs are marked in lists, listed in Library › Downloads and play offline.
-- **Comments:** turn on Show comments for a Comments tab in Now playing, with replies and animated GIFs. Signed in, you can comment, reply and like too.
+- **Your music feed:** Listen again, Song mixes, Quick picks, and mood chips, with a refresh button at the top.
+- **Explore and search:** new releases, regional charts with a country picker, and search across songs, albums, artists, and playlists. Paste a link from YouTube Music, YouTube, or another service such as Spotify to open or play it.
+- **Your library and Recap:** liked songs, saved albums and playlists, uploads, listening history, and cached tracks. Recap summarizes what you played and generates shareable cards. Edit your own playlists with custom cover images, and turn on podcasts to browse shows and episodes.
+- **Playback:** queue, song radio, shuffle and Smart shuffle (mixing in similar songs), repeat, autoplay, gapless playback, crossfade, A-B repeat, sleep timer, skip silence at the end of a track, and an option to keep the screen on while music plays. Next tracks prefetch for faster skips.
+- **Sound:** volume normalization, a 10-band equalizer with presets, playback speed with optional pitch lock, and transpose.
+- **Play on:** phone speakers, headphones, or AirPlay and Chromecast speakers on your local Wi-Fi network.
+- **Sound quality:** Opus at about 256 kbps with YouTube Premium and about 130 kbps without it. You can add custom audio sources in **Settings › Playback › Sources**; Aeri Mobile ships with none.
+- **Songs over music videos:** plays the album recording instead of intros and skits by default, with a toggle to switch to the video inside Now playing. SponsorBlock skips non-music segments in music videos.
+- **Recognize song (experimental):** tap the headphones button in the search bar to identify music through your microphone. Found songs go to **Library › Recognized**.
+- **Explicit filter:** marks explicit tracks with an E badge. Turn on Hide explicit songs to filter them out of lists, search, the queue, and autoplay, with an optional toggle for YouTube Restricted Mode.
+- **Downloads:** save songs as tagged `.m4a` (AAC) or `.opus` files with cover art and embedded timed LRC lyrics, or convert them to `.mp3`. Aeri publishes files to `Music/Aeri` through `MediaStore`, and they play offline from **Library › Downloads**. Playlists kept downloaded automatically grab newly added tracks too.
+- **Comments:** enable Show comments for a Comments tab in Now playing with replies and animated GIFs. When signed in, you can post comments, reply, and like.
 
 **Lyrics and looks**
-- **Karaoke lyrics:** word-by-word lyrics drawn the way the Better Lyrics extension draws them, from every Better Lyrics source, with automatic fallback, romanization, translations and per-song timing offsets.
-- **Sing:** turn the singer down and sing along to any song, taking out all the vocals or only the lead. It runs on your computer after a one-time download.
-- **Animated background:** the album art drifts and pulses with the music behind everything. Go full-screen, or hide the lyrics to see just the artwork. A visualizer can move along the bottom of Now playing.
-- **Dozens of themes:** the app comes with its own Aeri and Classic looks, and **Settings › Themes** shows the most popular ones from the community, each a click to install. Many are rebuilt from the [Better Lyrics community themes](https://github.com/better-lyrics/themes), such as Apple Music, Spicy, Spinning Record, reCover and Material 3. Each one restyles the whole app, in light or dark mode, with real frosted glass where the theme has it. Use any bundled or installed font. Find more themes, or share your own, on the [theme marketplace](#theme-marketplace).
-- **Your colours:** the accent can follow the theme or your system, or be any colour you pick. A `theme.conf` file can set every colour in the app, for tools like wallust and pywal to write. Zoom makes everything bigger or smaller.
+- **Karaoke lyrics:** word-by-word synced lyrics drawn like the Better Lyrics extension, pulled from Better Lyrics sources with automatic fallback, romanization, translations, and per-song timing offsets.
+- **Animated background:** album art drifts and pulses behind Now playing. Switch between lyrics and artwork, or turn on the bottom visualizer.
+- **Themes and colors:** includes Aeri and Classic themes plus community themes from **Settings › Themes** in light or dark mode. Pick a custom accent color, use bundled or Android system fonts, and adjust UI zoom.
 
 **Together and across services**
-- **Listen together:** start a jam, share the code or link, and up to 16 people hear the same song at the same moment. The host decides whether guests can add songs or control playback.
-- **Transfer from Spotify:** bring playlists and Liked Songs over to YouTube Music in the background. Aeri asks you when it isn't sure about a match and picks up where it left off if interrupted.
-- **Last.fm, ListenBrainz and Discord:** scrobbling and Rich Presence.
+- **Listen together:** start a jam and share the code or link so up to 16 people hear the same song in sync. The host controls whether guests can add tracks or control playback.
+- **Transfer from Spotify:** copy playlists and Liked Songs to YouTube Music in the background. Unclear matches wait for your review before creating a private playlist, and interrupted transfers resume where they stopped.
+- **Last.fm and ListenBrainz:** scrobbling to Last.fm, ListenBrainz, or a custom ListenBrainz-compatible server.
 
-**Desktop**
-- System media controls with a seekable timeline, taskbar thumbnail buttons, close to tray (Wayland too) with a setting for a click on the tray icon to play or pause, opening when you sign in (in a window, minimized or in the tray), song notifications while the window is in the background, a choice of page to open on, a collapsible sidebar and screen-reader-accessible controls.
-- **Command palette:** Ctrl+K finds pages, settings, playlists and actions, including ones for the song playing.
-- The app draws its own title bar on Windows, so the window is one surface, and on Linux desktops that draw none. On Windows 11, Mica or Acrylic can show behind the window.
-- **Your language:** the interface comes in 23 languages, and song titles, shelves and charts can follow your language and country.
-- **Touch screens:** swipe to scroll pages and lyrics, and swipe the player bar up to open Now playing.
-- **Mini player:** shrink the window to a small strip with the song and controls (Ctrl+M), or try the experimental pill that sits in a corner and opens on hover.
-  Turn on Settings › Mini player › Swipe to a corner, then swipe diagonally with two fingers over the mini player to send it to a screen corner. Swipe straight across to stay on the same row, or up and down to stay on the same side.
-  On Wayland, turn on Settings › Mini player › Keep on top on Wayland for corner swipes and pinning (it opens through XWayland).
-- **System-wide media shortcuts:** play/pause, next, previous, volume and Recognize song work while another app is in front or the window is in the tray. Change them in Settings › Keyboard shortcuts.
-- **Network:** your system's proxy or one of your own (HTTP, HTTPS or SOCKS5), and, signed in, a Backup stream for when YouTube stops songs on a VPN, both in Settings › Advanced.
-- Automatic updates in the background for both the installed and portable versions, with release notes when an update is ready. Pick the Nightly channel for builds of the newest changes.
+**Android**
+- **Portrait navigation:** opaque black bottom bar with Home, Explore, Library, Listen together, and Recap tabs, a floating mini player above the bar, full-bleed Settings pages, and edge-to-edge safe-area and gesture-bar insets.
+- **Touch and back navigation:** touch scrolling, swipe gestures, native soft-keyboard (IME) input, and Android Back handling across dialogs, Now playing, and page history.
+- **Background playback and system controls:** foreground `MediaPlaybackService` and `MediaSessionCompat` with lock-screen and notification controls (artwork, seek, like, shuffle), Control Center and HyperIsland pills, Bluetooth and headset media buttons, audio focus with ducking, pause on headphone unplug, and clean shutdown when swiped from Recents.
+- **Deep links:** opens `aeri://`, `ytm-rs://`, `https://aerimusic.app/jam`, `https://music.youtube.com`, and `https://youtu.be` links directly in the app.
+- **Encrypted credential storage:** Google and Spotify sign-in sessions are encrypted with AES-256-GCM using a key in `AndroidKeyStore`.
+- **Languages and network:** 23 interface languages, country-aware shelves and charts, HTTP/HTTPS/SOCKS5 proxy settings, and a Backup stream option for signed-in users on VPNs.
 
 ## Screenshots
 
-<p align="center">
-  <img src="docs/readme/v3/themes-grid.webp" alt="Nine themes in Now playing: Aeri, Apple Music, Material 3, Spicy, Spinning Record, reCover, Apple Music Refine, Burn and Expressive, each with synced lyrics" width="100%">
-</p>
-
-<p align="center">
-  <img src="docs/readme/v3/features.webp" alt="Light mode on the Home page, Listen together, comments, the Up next queue, the song menu with the sleep timer, the 10-band equalizer, the mini player, and the Discord Rich Presence preview" width="100%">
-</p>
+<table align="center">
+  <tr>
+    <td align="center"><img src="docs/readme/mobile/home.jpg" alt="Home screen showing mood chips, Song mixes, Listen again, floating mini player, and bottom navigation bar" width="240"><br><b>Home</b></td>
+    <td align="center"><img src="docs/readme/mobile/now-playing.jpg" alt="Now playing screen with album artwork, blurred backdrop, seek bar, and playback controls" width="240"><br><b>Now playing</b></td>
+    <td align="center"><img src="docs/readme/mobile/lyrics.jpg" alt="Synced karaoke lyrics view showing Japanese text, romaji, and English translation" width="240"><br><b>Synced lyrics</b></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/readme/mobile/explore.jpg" alt="Explore page showing New releases for you, Indonesia country selector, and regional Charts" width="240"><br><b>Explore</b></td>
+    <td align="center"><img src="docs/readme/mobile/playlist.jpg" alt="Playlist screen with four-cover artwork mosaic, Play, Shuffle, Radio, Select, Download, Sort, and Find in this list" width="240"><br><b>Playlists</b></td>
+    <td align="center"><img src="docs/readme/mobile/listen-together.jpg" alt="Listen together screen with Start a jam and Join a jam sections" width="240"><br><b>Listen together</b></td>
+  </tr>
+</table>
 
 ## Theme marketplace
 
-Community themes live on [themes.aerimusic.app](https://themes.aerimusic.app), where you can find more looks for the app and share your own.
+Community themes live on [themes.aerimusic.app](https://themes.aerimusic.app), where you can preview themes and share your own.
 
-- **Browse and try:** search the gallery, sort by most downloaded, top rated or newest, and try each theme on a working copy of the app in four views before you install it.
-- **Install:** open a theme and press **Install in Aeri**. The app asks to confirm, then installs and applies it. You can also paste a link to a theme's page into the app, or pick a file with **Settings › Themes › Import theme file**. **Settings › Themes** also shows the top community themes and a **Browse all themes** button.
-- **Remove:** installed themes are listed under **Installed** in **Settings › Themes**; right-click one and choose **Remove**.
-- **Make your own:** sign in with GitHub to build a theme in the editor, which shows the app as you change it, or to remix someone else's. A moderator checks each upload before anyone else can see it. Themes can be rated and reported.
+- **Browse and try:** search the gallery, sort by most downloaded, top rated, or newest, and preview each theme in four views before installing.
+- **Install:** tap **Install in Aeri** on a theme page to open it in the app via `aeri://` link, paste the theme URL, or pick a file under **Settings › Themes › Import theme file**. Top community themes also appear directly inside **Settings › Themes**.
+- **Remove:** open **Settings › Themes**, find the theme under **Installed**, and remove it from its menu.
+- **Make your own:** sign in with GitHub on the website to edit a theme or remix an existing one. Moderators review uploads before they go public.
 
 ## Installation
 
-Android APK releases are published on [NextXierra/aeri-mobile Releases](https://github.com/NextXierra/aeri-mobile/releases). Desktop downloads are on upstream [grapedjuice/aeri releases](https://github.com/grapedjuice/aeri/releases/latest).
+Download Android APKs from [NextXierra/aeri-mobile Releases](https://github.com/NextXierra/aeri-mobile/releases). For desktop builds (Windows, macOS, and Linux), visit upstream [grapedjuice/aeri releases](https://github.com/grapedjuice/aeri/releases/latest).
 
-Aeri collects nothing about you; see [Privacy](PRIVACY.md) for every service it talks to and why.
+Aeri Mobile collects no telemetry; see [PRIVACY.md](PRIVACY.md) for every service it connects to and why.
 
 <details open>
 <summary><b>Android (Android 14+ / API 34+)</b></summary>
 
-Download the release APK matching your device from [Aeri Mobile Releases](https://github.com/NextXierra/aeri-mobile/releases) and install it:
+Pick the signed release APK that matches your device:
 
-| File | Devices |
-| --- | --- |
-| `Aeri-<version>-arm64-v8a-release.apk` | Most modern 64-bit Android phones and tablets (**recommended**) |
-| `Aeri-<version>-armeabi-v7a-release.apk` | 32-bit ARM Android devices |
-| `Aeri-<version>-x86_64-release.apk` | Android emulators, Chromebooks, and x86_64 tablets |
-| `Aeri-<version>-universal-release.apk` | Works on all supported ABIs above (larger download) |
-
-Once installed, future signed release builds can be installed directly over the existing app without uninstalling or losing your data. (If switching from an earlier debug build, uninstall the debug APK once first.)
-
-</details>
-
-<details>
-<summary><b>Windows</b></summary>
-
-Download `aeri-setup-<version>.exe` and run it. Most PCs (Intel or AMD) need this one. The `-arm64` files are only for Windows on ARM PCs, such as Snapdragon laptops, and won't run on any other PC. It installs for the current user without administrator access, and adds a Start menu shortcut and an uninstall entry in Windows Settings.
-
-File names start with `aeri`. Once installed, desktop Aeri keeps itself up to date (configurable in **Settings › About › Updates**; set `YTM_GITHUB_TOKEN` if you hit GitHub's 60 req/hr unauthenticated limit).
-
-</details>
-
-<details>
-<summary><b>macOS</b></summary>
-
-Download `aeri-setup-<version>-macos-aarch64.dmg` (Apple silicon) or `-macos-x86_64.dmg` (Intel), open it, and drag the app to Applications. Requires macOS 11 or later.
-
-The app isn't notarized, so macOS blocks it the first time you open it. To allow it:
-
-- **macOS 15 or later:** open the app once and close the warning. Then go to **System Settings → Privacy & Security**, scroll down to **Security**, click **Open Anyway** next to the message about the app, and confirm with your password.
-- **macOS 14 or earlier:** right-click the app and pick **Open**.
-
-Or, on any version, run:
-```sh
-xattr -dr com.apple.quarantine /Applications/ytm-rs.app
-```
-
-Sign-ins are kept in your login Keychain. Jam links don't open the app on macOS yet; type the code on the **Listen together** page instead.
-
-</details>
-
-<details>
-<summary><b>Linux</b></summary>
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/grapedjuice/aeri/main/linux/install.sh | sh
-```
-
-This installs Aeri for your user (no root) in `~/.local/lib/ytm-rs`, with a `ytm-rs` command and an app menu entry. If WebKitGTK, other required libraries or desktop-file-utils (which lets the browser open jam links in the app) are missing, it installs them too (that step asks for your password). You can also download `aeri-<version>-linux-x86_64.tar.gz`, extract it and run `./install.sh`.
-
-On Debian, Ubuntu and their derivatives you can instead download `aeri_<version>_amd64.deb` and open it, or run `sudo apt install ./aeri_<version>_amd64.deb`. It doesn't update itself: when a new version is out, the app says so and links to the new `.deb`, which installs over the old one. To uninstall it, run `sudo apt remove ytm-rs`.
-
-On Arch Linux and its derivatives you can instead download `aeri-<version>-1-x86_64.pkg.tar.zst` and run `sudo pacman -U ./aeri-<version>-1-x86_64.pkg.tar.zst`, which also installs the libraries it needs. It doesn't update itself either: when a new version is out, the app says so and links to the new package, which installs over the old one the same way. To uninstall it, run `sudo pacman -R ytm-rs`.
-
-On Fedora, openSUSE and their derivatives you can instead download `aeri-<version>-1.x86_64.rpm` and run `sudo dnf install ./aeri-<version>-1.x86_64.rpm` (on openSUSE, `sudo zypper install --allow-unsigned-rpm ./aeri-<version>-1.x86_64.rpm`), which also installs the libraries it needs. It doesn't update itself either: when a new version is out, the app says so and links to the new `.rpm`, which installs over the old one the same way (on openSUSE, add `--oldpackage` to go back to an older version, such as the stable release after a nightly). To uninstall it, run `sudo rpm -e ytm-rs`. On Fedora Atomic (Silverblue, Kinoite, Bazzite...), use the installer above instead.
-
-On other x86-64 distributions with glibc 2.35 or newer (Ubuntu 22.04's) you can also download `aeri-<version>-linux-x86_64.AppImage`, make it executable (`chmod +x`) and run it. It uses your system's libraries, so it needs GTK 3, WebKitGTK 4.1, GStreamer's good plugins (`gst-plugins-good` on Arch; without them sign-in freezes at Google's captcha) and the other libraries the installer would put in, and FUSE to start. It updates itself like the installed app: a new version downloads in the background and takes the AppImage file's place when the app closes, or at once with Restart to update. Where it can't replace the file (one that isn't yours, or in a folder you can't write to), it only says a new version is out and links to the new AppImage.
-
-Sign-ins are kept in your keyring (GNOME Keyring or KWallet). To uninstall, run `~/.local/lib/ytm-rs/install.sh --uninstall`.
-
-</details>
-
-<details>
-<summary><b>Portable</b></summary>
-
-Every platform has a portable download that keeps its settings in a `data` folder beside the app and updates itself in place.
-
-| Platform | File | How to run |
+| File | Approx. size | Devices |
 | --- | --- | --- |
-| Windows | `aeri-portable-<version>.zip`, or `-arm64.zip` only on a Windows on ARM PC | Unzip anywhere and run `ytm-rs.exe`. It stays portable while `portable.txt` is beside it. |
-| macOS | `aeri-portable-<version>-macos-aarch64.zip` or `-macos-x86_64.zip` | Unzip, run `xattr -dr com.apple.quarantine` on the folder, then open `ytm-rs.app` (Finder may show it as Aeri). Without that step macOS runs it from a read-only copy and it uses the normal data location. |
-| Linux | `aeri-portable-<version>-linux-x86_64.tar.gz` | Extract anywhere and run `./ytm-rs`. Like the AppImage, it needs GTK 3, WebKitGTK 4.1 and GStreamer's good plugins from your system. |
+| `Aeri-<version>-arm64-v8a-release.apk` | ~29 MB | Most modern 64-bit Android phones and tablets (**recommended**) |
+| `Aeri-<version>-armeabi-v7a-release.apk` | ~28 MB | 32-bit ARM Android devices |
+| `Aeri-<version>-x86_64-release.apk` | ~31 MB | Android emulators, Chromebooks, and x86_64 tablets |
+| `Aeri-<version>-universal-release.apk` | ~71 MB | All supported ABIs in one APK |
 
-Sign-ins are still kept by the system (Credential Manager, Keychain or your keyring), so on another computer you sign in again. Opening jam links needs the installed app; in the portable one, type the code on the **Listen together** page.
+- Allow installing apps from your browser or file manager if Android prompts you.
+- Allow notifications when prompted so lock-screen and notification media controls appear.
+- Future signed releases install directly over this build without losing your data. If you previously installed a debug APK, uninstall it once first because it uses a different signing key.
 
 </details>
 
@@ -217,153 +142,110 @@ Sign-ins are still kept by the system (Credential Manager, Keychain or your keyr
 
 | To… | Do this |
 | --- | --- |
-| **Sign in** | **Settings › Account › Sign in with Google.** Unlocks your feed, library, likes and history. Browsing and search work without it. If your account has more than one YouTube channel, pick one there too. |
-| **Listen together** | Click **Listen together** in the sidebar, start a jam and share the code or link. Songs guests add play next, marked with who added them. The host sets how many each guest can have waiting (5 by default). |
-| **Transfer from Spotify** | **Settings › Connections › Transfer from Spotify**, then sign in to Spotify to pick a playlist or Liked Songs, or paste a public playlist link without signing in. Matches Aeri isn't sure about come to you for review before it creates a private playlist. |
-| **Upload music** | **Library › Uploads › Upload music**, or drop MP3, M4A, FLAC, OGG or WMA files on the window. Title, artist, album and cover come from the file's tags. |
-| **Download songs** | Open a song's menu and click **Download**. Files go to `Music\Aeri`. Versions from before the app was renamed use `Music\ytm-rs`; if you have songs there, the app asks once whether to move them, and keeps using that folder if you say no. Change the folder, the file format, the lyrics saved in the file and per-album or per-playlist folders in **Settings › Downloads**. |
-| **Scrobble to Last.fm** | **Settings › Connections**, click **Connect** next to Last.fm, then allow the app in your browser. Songs scrobble after half their length or four minutes. |
-| **Send listens to ListenBrainz** | Copy your user token from [listenbrainz.org/settings](https://listenbrainz.org/settings/), then in **Settings › Connections** paste it under ListenBrainz and click **Connect**. For another ListenBrainz-compatible server, also enter its API address under **Server**. Songs count after half their length or four minutes. |
-| **Change the theme** | **Settings › Themes**, click a theme card. Mode switches between light and dark, and Accent color sets the highlight colour. |
-| **Install a community theme** | Open a theme on [themes.aerimusic.app](https://themes.aerimusic.app) and press **Install in Aeri**, or click one of the top themes in **Settings › Themes**. |
-| **Shape the sound** | **Settings › Equalizer** has the equalizer, **Settings › Sound** volume normalization and where the music plays, and **Settings › Playback** crossfade, gapless playback and the speed. |
-| **Tune the lyrics** | **Settings › Lyrics** sets the source order, translation language and timing offsets. |
+| **Sign in** | Open **Settings › Account › Sign in with Google**. Unlocks your feed, library, likes, and history. Browsing and search work without signing in. |
+| **Listen together** | Tap **Listen together** in the bottom bar, start a jam, and share the code or link. Songs guests add play next and show who added them. |
+| **Transfer from Spotify** | Open **Settings › Connections › Transfer from Spotify**, then sign in to pick a playlist or Liked Songs, or paste a public playlist link without signing in. |
+| **Upload music** | Open **Library › Uploads › Upload music** and choose MP3, M4A, FLAC, OGG, or WMA files with the Android file picker. |
+| **Download songs** | Open a song's menu and tap **Download**. Files go to `Music/Aeri` and show up in **Library › Downloads**. Format and lyric embedding options are in **Settings › Downloads**. |
+| **Recognize a song** | Tap the headphones button in the search bar and allow microphone permission. Found tracks appear in **Library › Recognized**. |
+| **Scrobble to Last.fm** | Open **Settings › Connections**, tap **Connect** next to Last.fm, and approve the app in your browser. |
+| **Send listens to ListenBrainz** | Copy your user token from [listenbrainz.org/settings](https://listenbrainz.org/settings/), paste it under ListenBrainz in **Settings › Connections**, and tap **Connect**. For a custom server, enter its API address under **Server**. |
+| **Change the theme** | Open **Settings › Themes** and tap a theme card. Switch light or dark mode and pick an accent color there. |
+| **Install a community theme** | Tap **Install in Aeri** on [themes.aerimusic.app](https://themes.aerimusic.app), choose a top theme in **Settings › Themes**, or import a file. |
+| **Shape the sound** | Use **Settings › Equalizer** for the 10-band equalizer, **Settings › Sound** for volume normalization and speaker casting, and **Settings › Playback** for crossfade, gapless playback, and speed. |
+| **Tune the lyrics** | Open **Settings › Lyrics** to change source order, translation language, and timing offsets. |
 
 ## Building from source
 
-You need the [Rust toolchain](https://rustup.rs/).
+Install the [Rust toolchain](https://rustup.rs/), JDK 17+, Android SDK (platform 37), Android NDK `28.2.13676358`, and [`cargo-ndk`](https://github.com/bbqsrc/cargo-ndk).
 
 ```sh
-git clone https://github.com/NextXierra/aeri-mobile.git
+git clone -b mobile https://github.com/NextXierra/aeri-mobile.git
 cd aeri-mobile
-```
-
-<details open>
-<summary><b>Android</b></summary>
-
-Requires JDK 17+, Android SDK (platform 37), Android NDK (`28.2.13676358`), and [`cargo-ndk`](https://github.com/bbqsrc/cargo-ndk):
-
-```sh
 rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
 cargo install cargo-ndk
 ```
 
-Set `ANDROID_HOME` and `ANDROID_NDK_HOME`, then build:
+<details open>
+<summary><b>Android APK</b></summary>
+
+Set `ANDROID_HOME` and `ANDROID_NDK_HOME`, then run Gradle:
 
 ```sh
-# Debug APKs
-./android/gradlew -p android assembleDebug
+# Single-ABI debug build
+./android/gradlew -p android assembleDebug -Pabis=arm64-v8a
 
-# Signed Release APKs (multi-ABI + universal)
-# Provide android/keystore.properties (storeFile, storePassword, keyAlias, keyPassword)
-# or env vars AERI_KEYSTORE_PATH, AERI_KEYSTORE_PASSWORD, AERI_KEY_ALIAS, AERI_KEY_PASSWORD
+# Signed release builds (arm64-v8a, armeabi-v7a, x86_64, and universal)
+# Configure android/keystore.properties (storeFile, storePassword, keyAlias, keyPassword)
+# or set AERI_KEYSTORE_PATH, AERI_KEYSTORE_PASSWORD, AERI_KEY_ALIAS, AERI_KEY_PASSWORD
 ./android/gradlew -p android assembleRelease
 ```
 
-The release APKs are output to `android/app/build/outputs/apk/release/` (`arm64-v8a`, `armeabi-v7a`, `x86_64`, and `universal`).
+Gradle writes release APKs to `android/app/build/outputs/apk/release/`.
 
 </details>
 
-<details>
-<summary><b>Windows</b></summary>
-
-Install the MSVC C++ build tools, then:
-
-```powershell
-cargo build --release
-```
-
-The app is at `target\release\ytm-rs.exe`.
-
-</details>
-
-<details>
-<summary><b>Linux</b> (Debian/Ubuntu package names)</summary>
-
-```sh
-sudo apt install build-essential pkg-config perl libasound2-dev libgtk-3-dev \
-  libwebkit2gtk-4.1-dev libxdo-dev libdbus-1-dev
-cargo build --release
-```
-
-The app is at `target/release/ytm-rs`.
-
-</details>
-
-<details>
-<summary><b>macOS</b></summary>
-
-Install the Xcode command line tools (`xcode-select --install`), then build and wrap it in an app bundle:
-
-```sh
-cargo build --release
-sh macos/bundle.sh target/release/ytm-rs "$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)" target/release
-```
-
-The app is at `target/release/ytm-rs.app`.
-
-</details>
-
-Last.fm needs `YTM_LASTFM_API_KEY` and `YTM_LASTFM_API_SECRET` set at build time; without them it's off. Get a key at [last.fm/api](https://www.last.fm/api/account/create).
+To enable Last.fm scrobbling, set `YTM_LASTFM_API_KEY` and `YTM_LASTFM_API_SECRET` at build time using a key from [last.fm/api](https://www.last.fm/api/account/create). Without them, Last.fm stays off.
 
 ### Listen together relay
 
-The relay in `server/` is a separate Cloudflare Worker, also in Rust ([workers-rs](https://github.com/cloudflare/workers-rs)). You don't need it to build or run the app, which connects to the hosted relay. To run it locally, start `npx wrangler dev --local` in `server/` and launch the app with `YTM_JAM_SERVER=ws://127.0.0.1:8787`.
+The relay in `server/` is a separate Cloudflare Worker written in Rust ([workers-rs](https://github.com/cloudflare/workers-rs)). The app uses the hosted relay by default, so you do not need to run this to build. To test locally, run `npx wrangler dev --local` in `server/` and point the app at `YTM_JAM_SERVER=ws://127.0.0.1:8787`.
 
 ## Notes
 
-- The interface and audio playback are native. Google and Spotify sign-in open temporary system webview windows (WebView2 on Windows).
-- Lyrics come from the providers Better Lyrics uses (Better Lyrics, Unison, LRCLib and others), so availability depends on the track. Translations come from the lyrics when included, otherwise from Unison or Google Translate; machine translations and romanization can be rough. Japanese is romanized on your PC, with a dictionary ytm-rs downloads once (about 10 MB) the first time romanization is on for a Japanese song.
-- The first song after launch can take about 5 seconds to start while the app prepares YouTube's player. After that, songs start instantly.
-- Premium-only and age-restricted songs play through your signed-in account. With YouTube Premium they play natively; without it, age-restricted songs fall back to `yt-dlp`, which uses Node.js. If Node.js isn't installed, Aeri downloads it once (about 35 MB) the first time it's needed.
-- No audio goes through the Listen together relay. It only passes along what's playing and where; every listener streams the song from YouTube Music themselves.
-- Themes are native translations of CSS themes, so some details differ from the originals. Fonts that can't be redistributed (SF Pro, Spotify's) are replaced with the closest open fonts.
-- Aeri is an unofficial client. Changes to YouTube Music or third-party services can affect playback, sign-in or lyrics.
+- Rendering and audio playback are native. Google and Spotify sign-in open a temporary Android WebView, and sessions are encrypted with AES-256-GCM using a key in `AndroidKeyStore`.
+- Lyrics come from the providers Better Lyrics uses (Better Lyrics, Unison, LRCLib, and others), so availability varies by song. Japanese romanization runs offline on your phone with Lindera and downloads the IPADIC dictionary (~10 MB) the first time it is needed.
+- The first song after launch can take about 5 seconds to start while YouTube's player initializes. Later tracks start right away.
+- Three upstream desktop features do not run on Android: Sing vocal separation (no Android ONNX Runtime worker), Discord Rich Presence (requires desktop IPC), and `yt-dlp`/Node.js fallback for non-Premium age-restricted videos.
+- Listen together sends playback state only. No audio passes through the relay; each listener streams directly from YouTube Music.
+- Themes are native translations of CSS themes, so minor visual details can differ. Fonts that cannot be redistributed (such as SF Pro) are replaced with open alternatives.
+- Aeri Mobile is an unofficial client. Changes to YouTube Music or third-party services can affect playback, sign-in, or lyrics.
 
 ## Contributing
 
-Found an Android bug or mobile idea? [Open an issue on aeri-mobile](https://github.com/NextXierra/aeri-mobile/issues). For upstream desktop Aeri issues, discussions, or community chat, visit [grapedjuice/aeri](https://github.com/grapedjuice/aeri), [Discussions](https://github.com/grapedjuice/aeri/discussions), or [Discord](https://discord.gg/wj9ycNgHV6). Pull requests are welcome: see [Contributing to Aeri](CONTRIBUTING.md) for how. So are translations: see [Translating Aeri](TRANSLATING.md).
+Found an Android bug or want to suggest a mobile change? [Open an issue on aeri-mobile](https://github.com/NextXierra/aeri-mobile/issues). For upstream desktop Aeri issues, discussions, or chat, visit [grapedjuice/aeri](https://github.com/grapedjuice/aeri), [Discussions](https://github.com/grapedjuice/aeri/discussions), or [Discord](https://discord.gg/wj9ycNgHV6). See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request and [TRANSLATING.md](TRANSLATING.md) to help with translations.
 
 > [!CAUTION]
-> **The lyrics proxy is for Aeri only**
+> **The lyrics proxy is for official Aeri releases only**
 >
-> The lyrics proxy at `lyrics.aerimusic.app` is a private service that I pay for. It's there for official Aeri releases.
+> The lyrics proxy at `lyrics.aerimusic.app` is a private service paid for by upstream Aeri's author.
 >
-> **Don't use it in anything else unless I've given you direct permission and an API key of your own.** That includes forks, other apps, scripts and personal projects.
+> **Do not use it in forks, other apps, scripts, or personal projects without direct permission and your own API key.**
 >
-> The code is open source, so you're welcome to run your own copy with your own accounts. The license covers the code, not my server.
+> The code is open source, so you can run your own copy with your own accounts. The license covers the code, not that server.
 
 ## License
 
-Aeri is licensed under [GPL-3.0](LICENSE).
+Aeri Mobile is licensed under [GPL-3.0](LICENSE), continuing upstream [Aeri](https://github.com/grapedjuice/aeri).
 
 ## Acknowledgements
 
-- [egui](https://github.com/emilk/egui) for the interface, [rodio](https://github.com/RustAudio/rodio) and Symphonia for audio.
-- Browsing, search and your library come straight from YouTube Music's own web API, the one music.youtube.com uses.
-- Signed-in stream URLs are decoded with yt-dlp's [EJS](https://github.com/yt-dlp/ejs) solver running in QuickJS.
-- Listen together runs on a small relay built with [workers-rs](https://github.com/cloudflare/workers-rs) on Cloudflare Durable Objects.
-- The animated background is based on Kawarp from [Better Lyrics](https://github.com/better-lyrics), and the theme presets are adapted from the Better Lyrics theme store, with credit to each theme's creators.
-- Recognize song fingerprints audio with code from [SongRec](https://github.com/marin-m/SongRec) (GPL-3.0).
-- Japanese romanization reads lyrics with [Lindera](https://github.com/lindera/lindera) and the IPADIC dictionary, with words from [UniDic](https://clrd.ninjal.ac.jp/unidic/) (BSD license) that IPADIC doesn't have.
-- Fonts: Inter, DM Sans, Google Sans Flex, Figtree and Instrument Sans (SIL OFL 1.1). Icons: Lucide.
+- [Aeri](https://github.com/grapedjuice/aeri) by grapedjuice, the upstream desktop app this Android port is built on.
+- [egui](https://github.com/emilk/egui), [eframe](https://github.com/emilk/egui/tree/master/crates/eframe), and [android-activity](https://github.com/rust-mobile/android-activity) for the native Android interface, plus [rodio](https://github.com/RustAudio/rodio) and Symphonia for audio decoding and playback.
+- YouTube Music's own web API (the same one `music.youtube.com` uses) for browsing, search, and library sync.
+- yt-dlp's [EJS](https://github.com/yt-dlp/ejs) solver running in QuickJS for decoding signed-in stream URLs.
+- [workers-rs](https://github.com/cloudflare/workers-rs) on Cloudflare Durable Objects for the Listen together relay.
+- Kawarp from [Better Lyrics](https://github.com/better-lyrics) for the animated background and the Better Lyrics theme store creators for adapted theme presets.
+- [SongRec](https://github.com/marin-m/SongRec) (GPL-3.0) for audio fingerprinting in Recognize song.
+- [Lindera](https://github.com/lindera/lindera), IPADIC, and [UniDic](https://clrd.ninjal.ac.jp/unidic/) (BSD) for Japanese romanization.
+- Fonts: Inter, DM Sans, Google Sans Flex, Figtree, and Instrument Sans (SIL OFL 1.1). Icons: Lucide.
 
 ## Star History
 
-<a href="https://www.star-history.com/?repos=grapedjuice%2Faeri&type=date&legend=bottom-right">
+<a href="https://www.star-history.com/?repos=NextXierra%2Faeri-mobile&type=date&legend=bottom-right">
  <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=grapedjuice/aeri&type=date&theme=dark&legend=bottom-right" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=grapedjuice/aeri&type=date&legend=bottom-right" />
-   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=grapedjuice/aeri&type=date&legend=bottom-right" />
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=NextXierra/aeri-mobile&type=date&theme=dark&legend=bottom-right" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=NextXierra/aeri-mobile&type=date&legend=bottom-right" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=NextXierra/aeri-mobile&type=date&legend=bottom-right" />
  </picture>
 </a>
 
 ## Contributors
 
-Thanks to everyone who has sent code, features and fixes to Aeri.
+Thanks to everyone contributing code, fixes, and feedback to Aeri Mobile.
 
-<a href="https://github.com/grapedjuice/aeri/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=grapedjuice/aeri&columns=20&max=60" alt="Contributors" />
+<a href="https://github.com/NextXierra/aeri-mobile/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=NextXierra/aeri-mobile&columns=20&max=60" alt="Contributors" />
 </a>
 
-See everyone on the [contributors page](https://github.com/grapedjuice/aeri/graphs/contributors).
+See everyone on the [contributors page](https://github.com/NextXierra/aeri-mobile/graphs/contributors).
