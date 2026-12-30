@@ -135,7 +135,9 @@ jobs:
           prefix-key: android-release
 
       - name: Install cargo-ndk
-        uses: taiki-e/install-action@cargo-ndk
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
 
       - name: Configure release signing keystore
         shell: bash
