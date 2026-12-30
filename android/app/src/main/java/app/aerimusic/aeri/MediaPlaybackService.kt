@@ -57,6 +57,7 @@ class MediaPlaybackService : Service() {
 
     private val noisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
+            if (shuttingDown) return
             if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
                 NativeBridge.nativeOnMediaAction(ACTION_PAUSE, 0L)
             }
@@ -64,6 +65,7 @@ class MediaPlaybackService : Service() {
     }
 
     private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
+        if (shuttingDown) return@OnAudioFocusChangeListener
         when (change) {
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
                 NativeBridge.nativeOnMediaAction(ACTION_DUCK, 1L)
@@ -117,22 +119,39 @@ class MediaPlaybackService : Service() {
         session = MediaSessionCompat(this, "AeriMediaSession").apply {
             setExtras(extras)
             setCallback(object : MediaSessionCompat.Callback() {
-                override fun onPlay() = NativeBridge.nativeOnMediaAction(ACTION_PLAY, 0L)
+                override fun onPlay() {
+                    if (!shuttingDown) NativeBridge.nativeOnMediaAction(ACTION_PLAY, 0L)
+                }
                 override fun onPause() {
+                    if (shuttingDown) return
                     pausedByTransientFocus = false
                     NativeBridge.nativeOnMediaAction(ACTION_PAUSE, 0L)
                 }
-                override fun onSkipToNext() = NativeBridge.nativeOnMediaAction(ACTION_NEXT, 0L)
-                override fun onSkipToPrevious() = NativeBridge.nativeOnMediaAction(ACTION_PREV, 0L)
-                override fun onStop() = NativeBridge.nativeOnMediaAction(ACTION_STOP, 0L)
-                override fun onSeekTo(pos: Long) = NativeBridge.nativeOnMediaAction(ACTION_SEEK_TO, pos)
-                override fun onFastForward() = NativeBridge.nativeOnMediaAction(ACTION_FF, 0L)
-                override fun onRewind() = NativeBridge.nativeOnMediaAction(ACTION_RW, 0L)
+                override fun onSkipToNext() {
+                    if (!shuttingDown) NativeBridge.nativeOnMediaAction(ACTION_NEXT, 0L)
+                }
+                override fun onSkipToPrevious() {
+                    if (!shuttingDown) NativeBridge.nativeOnMediaAction(ACTION_PREV, 0L)
+                }
+                override fun onStop() {
+                    if (!shuttingDown) NativeBridge.nativeOnMediaAction(ACTION_STOP, 0L)
+                }
+                override fun onSeekTo(pos: Long) {
+                    if (!shuttingDown) NativeBridge.nativeOnMediaAction(ACTION_SEEK_TO, pos)
+                }
+                override fun onFastForward() {
+                    if (!shuttingDown) NativeBridge.nativeOnMediaAction(ACTION_FF, 0L)
+                }
+                override fun onRewind() {
+                    if (!shuttingDown) NativeBridge.nativeOnMediaAction(ACTION_RW, 0L)
+                }
                 override fun onSetShuffleMode(shuffleMode: Int) {
+                    if (shuttingDown) return
                     val on = shuffleMode != PlaybackStateCompat.SHUFFLE_MODE_NONE
                     NativeBridge.nativeOnMediaAction(ACTION_SET_SHUFFLE, if (on) 1L else 0L)
                 }
                 override fun onSetRepeatMode(repeatMode: Int) {
+                    if (shuttingDown) return
                     val mode = when (repeatMode) {
                         PlaybackStateCompat.REPEAT_MODE_ONE -> 1L
                         PlaybackStateCompat.REPEAT_MODE_ALL -> 2L
@@ -141,6 +160,7 @@ class MediaPlaybackService : Service() {
                     NativeBridge.nativeOnMediaAction(ACTION_SET_REPEAT, mode)
                 }
                 override fun onCustomAction(action: String?, extras: Bundle?) {
+                    if (shuttingDown) return
                     when (action) {
                         CUSTOM_ACTION_LIKE -> NativeBridge.nativeOnMediaAction(ACTION_TOGGLE_LIKE, 0L)
                         CUSTOM_ACTION_SHUFFLE -> NativeBridge.nativeOnMediaAction(ACTION_TOGGLE_SHUFFLE, 0L)
@@ -162,6 +182,10 @@ class MediaPlaybackService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (shuttingDown) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         if (intent != null) {
             MediaButtonReceiver.handleIntent(session, intent)
             when (intent.action) {
@@ -198,6 +222,7 @@ class MediaPlaybackService : Service() {
     }
 
     private fun applyMetadata(title: String, artist: String, album: String, durationMs: Long, coverPath: String) {
+        if (shuttingDown) return
         currentTitle = title
         currentArtist = artist
         currentAlbum = album
@@ -224,6 +249,7 @@ class MediaPlaybackService : Service() {
         repeatCode: Int,
         liked: Boolean,
     ) {
+        if (shuttingDown) return
         val prevShuffle = lastShuffle
         val prevLiked = lastLiked
         val prevState = lastStateCode
@@ -436,23 +462,26 @@ class MediaPlaybackService : Service() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        runCatching { NativeBridge.nativeOnMediaAction(ACTION_DUCK, 0L) }
-        runCatching { NativeBridge.nativeOnMediaAction(ACTION_STOP, 0L) }
-        runCatching { NativeBridge.nativeFlushState() }
+        shuttingDown = true
+        if (activeInstance === this) {
+            activeInstance = null
+        }
+        pendingMeta = null
+        pendingPlayback = null
+        mainHandler.removeCallbacksAndMessages(null)
         unregisterNoisy()
         releaseFocus()
         pausedByTransientFocus = false
         isForeground = false
-        session.isActive = false
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        runCatching { UsbDacManager.clearPreferred(this) }
+        runCatching { session.isActive = false }
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         runCatching { notificationManager.cancel(NOTIF_ID) }
+        runCatching { NativeBridge.nativeShutdown() }
         stopSelf()
         super.onTaskRemoved(rootIntent)
-        // Recents swipe = full close: let the pause/state save land, then end the process.
-        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-            runCatching { NativeBridge.nativeFlushState() }
-            android.os.Process.killProcess(android.os.Process.myPid())
-        }, 450L)
+        // Fallback clean exit if the OS delays onDestroy(); normally onDestroy() replaces this with a 50ms exit.
+        mainHandler.postDelayed(exitRunnable, 500L)
     }
 
     override fun onDestroy() {
@@ -461,9 +490,13 @@ class MediaPlaybackService : Service() {
         }
         unregisterNoisy()
         releaseFocus()
-        session.isActive = false
-        session.release()
+        runCatching { session.isActive = false }
+        runCatching { session.release() }
         super.onDestroy()
+        if (shuttingDown) {
+            mainHandler.removeCallbacks(exitRunnable)
+            mainHandler.postDelayed(exitRunnable, 50L)
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -526,12 +559,15 @@ class MediaPlaybackService : Service() {
         private const val ACTION_DUCK = 14
 
         private val mainHandler = Handler(Looper.getMainLooper())
+        private val exitRunnable = Runnable { kotlin.system.exitProcess(0) }
 
+        @Volatile var shuttingDown = false
         @Volatile var activeInstance: MediaPlaybackService? = null
         @Volatile var pendingMeta: PendingMeta? = null
         @Volatile var pendingPlayback: PendingPlayback? = null
 
         fun updatePendingMetadata(title: String, artist: String, album: String, durationMs: Long, coverPath: String) {
+            if (shuttingDown) return
             pendingMeta = PendingMeta(title, artist, album, durationMs, coverPath)
         }
 
@@ -543,13 +579,17 @@ class MediaPlaybackService : Service() {
             repeatCode: Int,
             liked: Boolean,
         ) {
+            if (shuttingDown) return
             pendingPlayback = PendingPlayback(stateCode, posMs, speed, shuffle, repeatCode, liked)
         }
 
         fun dispatchMetadata(title: String, artist: String, album: String, durationMs: Long, coverPath: String) {
+            if (shuttingDown) return
             updatePendingMetadata(title, artist, album, durationMs, coverPath)
             mainHandler.post {
-                activeInstance?.applyMetadata(title, artist, album, durationMs, coverPath)
+                if (!shuttingDown) {
+                    activeInstance?.applyMetadata(title, artist, album, durationMs, coverPath)
+                }
             }
         }
 
@@ -561,9 +601,12 @@ class MediaPlaybackService : Service() {
             repeatCode: Int,
             liked: Boolean,
         ) {
+            if (shuttingDown) return
             updatePendingPlayback(stateCode, posMs, speed, shuffle, repeatCode, liked)
             mainHandler.post {
-                activeInstance?.handlePlayback(stateCode, posMs, speed, shuffle, repeatCode, liked)
+                if (!shuttingDown) {
+                    activeInstance?.handlePlayback(stateCode, posMs, speed, shuffle, repeatCode, liked)
+                }
             }
         }
 

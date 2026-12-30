@@ -127,6 +127,7 @@ class MainActivity : GameActivity() {
         super.onCreate(savedInstanceState)
         vault = VaultStore(this)
         MediaPlaybackService.ensureChannels(this)
+        UsbDacManager.start(this)
 
         WindowCompat.setDecorFitsSystemWindows(window, false)
         ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { _, insets ->
@@ -156,13 +157,17 @@ class MainActivity : GameActivity() {
     }
 
     override fun onPause() {
-        runCatching { NativeBridge.nativeFlushState() }
+        if (!MediaPlaybackService.shuttingDown) {
+            runCatching { NativeBridge.nativeFlushState() }
+        }
         super.onPause()
     }
 
     override fun onStop() {
-        runCatching { NativeBridge.nativeFlushState() }
-        runCatching { NativeBridge.nativeSetAppInBackground(true) }
+        if (!MediaPlaybackService.shuttingDown) {
+            runCatching { NativeBridge.nativeFlushState() }
+            runCatching { NativeBridge.nativeSetAppInBackground(true) }
+        }
         super.onStop()
     }
 
@@ -251,6 +256,7 @@ class MainActivity : GameActivity() {
 
     @Suppress("unused")
     fun mediaUpdateMetadata(title: String, artist: String, album: String, durationMs: Long, coverPath: String) {
+        if (MediaPlaybackService.shuttingDown) return
         MediaPlaybackService.dispatchMetadata(title, artist, album, durationMs, coverPath)
     }
 
@@ -263,6 +269,7 @@ class MainActivity : GameActivity() {
         repeatCode: Int,
         liked: Boolean,
     ) {
+        if (MediaPlaybackService.shuttingDown) return
         if (stateCode == 2 && !notifPermRequested && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             notifPermRequested = true
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
@@ -513,7 +520,18 @@ class MainActivity : GameActivity() {
         }
     }
 
+    @Suppress("unused")
+    fun configureUsbDac(deviceId: Int, sampleRate: Int): Long =
+        UsbDacManager.configureForRate(this, deviceId, sampleRate)
+
+    @Suppress("unused")
+    fun clearUsbDac() {
+        UsbDacManager.clearPreferred(this)
+    }
+
     override fun onDestroy() {
+        UsbDacManager.stop(this)
+        UsbDacManager.clearPreferred(this)
         if (wakeLock?.isHeld == true) wakeLock?.release()
         if (multicastLock?.isHeld == true) multicastLock?.release()
         super.onDestroy()

@@ -3991,6 +3991,14 @@ pub(super) fn mobile_portrait(ctx: &egui::Context) -> bool {
 }
 
 impl App {
+    #[cfg(target_os = "android")]
+    pub fn shutdown_android(&mut self) {
+        self.audio.shutdown_sync(std::time::Duration::from_millis(200));
+        self.settle_now();
+        self.listening.quit();
+        self.phones.quit(self.backend.data_dir());
+    }
+
     /// Saves while the window is hidden. eframe saves only on frames it draws, none of
     /// which run then, so something changed meanwhile (from the tray, media keys, a remote)
     /// would wait for the window to come back. Saved here instead, a while after the

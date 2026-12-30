@@ -1,5 +1,6 @@
 pub mod back;
 pub mod bridge;
+pub mod dac;
 pub mod insets;
 
 use std::ffi::CString;
@@ -33,8 +34,13 @@ static EGUI_CTX: OnceLock<egui::Context> = OnceLock::new();
 static APP_REF: OnceLock<Arc<Mutex<ui::App>>> = OnceLock::new();
 static SAVE_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
 static IN_BACKGROUND: AtomicBool = AtomicBool::new(false);
+static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
 static OPEN_NP_PENDING: AtomicBool = AtomicBool::new(false);
 static BG_WAKE: LazyLock<(Mutex<u64>, Condvar)> = LazyLock::new(|| (Mutex::new(0), Condvar::new()));
+
+pub fn is_shutting_down() -> bool {
+    SHUTTING_DOWN.load(Ordering::Acquire)
+}
 
 struct RonMapStorage(std::collections::HashMap<String, String>);
 
@@ -85,12 +91,32 @@ pub fn persist_app_ron(app: &mut ui::App) {
 }
 
 pub fn flush_state_sync() {
+    if SHUTTING_DOWN.load(Ordering::Acquire) {
+        return;
+    }
     let Some(app) = APP_REF.get() else { return };
     let mut guard = app.lock().unwrap_or_else(|e| e.into_inner());
     persist_app_ron(&mut guard);
 }
 
+pub fn shutdown_sync() {
+    if SHUTTING_DOWN.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    IN_BACKGROUND.store(false, Ordering::Release);
+    notify_bg_ticker();
+    if let Some(app) = APP_REF.get() {
+        let mut guard = app.lock().unwrap_or_else(|e| e.into_inner());
+        // Save current track & playback position BEFORE stopping audio.
+        persist_app_ron(&mut guard);
+        guard.shutdown_android();
+    }
+}
+
 pub fn set_app_in_background(in_bg: bool) {
+    if SHUTTING_DOWN.load(Ordering::Acquire) {
+        return;
+    }
     IN_BACKGROUND.store(in_bg, Ordering::Release);
     notify_bg_ticker();
     if !in_bg
@@ -128,6 +154,9 @@ pub fn data_dir() -> PathBuf {
 }
 
 pub fn wake_ui() {
+    if SHUTTING_DOWN.load(Ordering::Acquire) {
+        return;
+    }
     if let Some(ctx) = EGUI_CTX.get() {
         ctx.request_repaint();
     }
@@ -135,6 +164,9 @@ pub fn wake_ui() {
 }
 
 pub fn with_env<T>(f: impl FnOnce(&mut Env<'_>, &JObject<'_>) -> jni::errors::Result<T>) -> Option<T> {
+    if SHUTTING_DOWN.load(Ordering::Acquire) {
+        return None;
+    }
     let vm = JAVA_VM.get()?;
     let activity = ACTIVITY.get()?;
     let res: jni::errors::Result<T> = vm.attach_current_thread(|env| {
@@ -153,6 +185,9 @@ pub fn with_env<T>(f: impl FnOnce(&mut Env<'_>, &JObject<'_>) -> jni::errors::Re
 pub fn with_env_result<T>(
     f: impl FnOnce(&mut Env<'_>, &JObject<'_>) -> jni::errors::Result<T>,
 ) -> anyhow::Result<T> {
+    if SHUTTING_DOWN.load(Ordering::Acquire) {
+        anyhow::bail!("Android app shutting down");
+    }
     let vm = JAVA_VM
         .get()
         .ok_or_else(|| anyhow::anyhow!("Android JVM not initialized"))?;
@@ -419,10 +454,16 @@ impl eframe::App for AndroidAppHost {
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        if SHUTTING_DOWN.load(Ordering::Acquire) {
+            return;
+        }
         self.app.lock().unwrap_or_else(|e| e.into_inner()).save(storage);
     }
 
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
+        if SHUTTING_DOWN.load(Ordering::Acquire) {
+            return;
+        }
         self.app.lock().unwrap_or_else(|e| e.into_inner()).on_exit(gl);
     }
 }
@@ -431,6 +472,9 @@ fn spawn_bg_ticker(app: Arc<Mutex<ui::App>>, ctx: egui::Context) {
     let _ = std::thread::Builder::new().name("aeri-bg-tick".into()).spawn(move || {
         let mut last_seq = 0u64;
         loop {
+            if SHUTTING_DOWN.load(Ordering::Acquire) {
+                break;
+            }
             let wait = if IN_BACKGROUND.load(Ordering::Acquire) {
                 let mut guard = app.lock().unwrap_or_else(|e| e.into_inner());
                 guard.tick_background(&ctx);
@@ -441,6 +485,9 @@ fn spawn_bg_ticker(app: Arc<Mutex<ui::App>>, ctx: egui::Context) {
 
             let (lock, cvar) = &*BG_WAKE;
             let seq = lock.lock().unwrap_or_else(|e| e.into_inner());
+            if SHUTTING_DOWN.load(Ordering::Acquire) {
+                break;
+            }
             if *seq != last_seq {
                 last_seq = *seq;
                 continue;
@@ -450,6 +497,9 @@ fn spawn_bg_ticker(app: Arc<Mutex<ui::App>>, ctx: egui::Context) {
                 None => cvar.wait(seq).unwrap_or_else(|e| e.into_inner()),
             };
             last_seq = *seq;
+            if SHUTTING_DOWN.load(Ordering::Acquire) {
+                break;
+            }
         }
     });
 }

@@ -11,4 +11,6 @@ object NativeBridge {
     @JvmStatic external fun nativeSetAppInBackground(inBackground: Boolean)
     @JvmStatic external fun nativeOpenNowPlaying()
     @JvmStatic external fun nativeFlushState()
+    @JvmStatic external fun nativeShutdown()
+    @JvmStatic external fun nativeOnUsbDacChanged(deviceId: Int, productName: String)
 }

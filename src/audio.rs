@@ -88,6 +88,12 @@ pub enum AudioCmd {
     /// `attempt` is `Output::connecting`'s, so an older one for the same speakers (picked,
     /// then another, then them again) isn't taken for it.
     Connected { attempt: u64, name: String, kind: Kind, session: anyhow::Result<destination::Session> },
+    /// Cleanly stop playback, close the output device/USB DAC, and exit the audio thread.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    Shutdown(Option<Sender<()>>),
+    /// A USB DAC was connected or disconnected on Android.
+    #[cfg(target_os = "android")]
+    UsbDacChanged,
 }
 
 /// How the network speakers picked are doing.
@@ -217,8 +223,10 @@ pub struct AudioStatus {
     /// The visualizer's bars (see `spectrum`), measured only while it's on.
     spectrum: spectrum::Bars,
     spectrum_on: AtomicBool,
-    /// Set once when the mixer is made, also for songs prepared on other threads.
-    mixer_rate: std::sync::OnceLock<rodio::SampleRate>,
+    /// Current mixer sample rate (updated dynamically when a USB DAC switches sample rate).
+    mixer_rate: AtomicU32,
+    /// True while playing through an Android USB DAC bypass stream (disables EQ/DSP/normalization/software volume).
+    dac_bypass: Arc<AtomicBool>,
     /// How far the output device runs behind the decoder (its buffer), in ms.
     latency_ms: AtomicU32,
     /// Cast runs a burst ahead, so the published position already allows for its buffer.
@@ -266,9 +274,13 @@ pub struct AudioStatus {
 }
 
 impl AudioStatus {
+    fn mixer_rate(&self) -> Option<rodio::SampleRate> {
+        std::num::NonZero::new(self.mixer_rate.load(Ordering::Relaxed))
+    }
+
     /// A song at the mixer's rate, including one prepared ahead for gapless playback.
     pub(crate) fn tempo<S: rodio::Source>(&self, decoder: S, speed: Arc<tempo::Speed>, at: Duration, pos: Arc<AtomicU64>) -> tempo::Tempo<S> {
-        let rate = self.mixer_rate.get().copied().unwrap_or_else(|| decoder.sample_rate());
+        let rate = self.mixer_rate().unwrap_or_else(|| decoder.sample_rate());
         tempo::Tempo::new(decoder, speed, at, pos, rate)
     }
 
@@ -985,6 +997,13 @@ impl AudioHandle {
         self.send(AudioCmd::Refresh);
     }
 
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub fn shutdown_sync(&self, timeout: Duration) {
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        self.send(AudioCmd::Shutdown(Some(tx)));
+        let _ = rx.recv_timeout(timeout);
+    }
+
     /// Takes effect at once, gliding there. `no_clip` turns everything down by the
     /// curve's highest boost, leaving room for it in loud songs. `over` is how long to take
     /// (ms), for a song fading in with another equalizer; 0 is as quick as goes unheard.
@@ -1396,7 +1415,7 @@ const HANDOFF_WAIT: Duration = Duration::from_secs(3);
 /// The players' share of the volume: the slider's, or nothing (full) while an AirPlay
 /// speaker plays, the slider then setting the speaker's own volume, which it changes at once.
 fn bar_gain(status: &AudioStatus, output: &Output, v: f32) -> f32 {
-    let base = if output.remote.is_some() { 1.0 } else { slider_gain(status, v) };
+    let base = if output.remote.is_some() || status.dac_bypass.load(Ordering::Relaxed) { 1.0 } else { slider_gain(status, v) };
     let bits = status.duck_gain.load(Ordering::Relaxed);
     let duck = if bits == 0 { 1.0 } else { f32::from_bits(bits) };
     base * duck
@@ -1471,6 +1490,9 @@ const MAX_BOOST_DB: f32 = 6.0;
 /// `MAX_BOOST_DB`; the limiter keeps their peaks from clipping). None when it leaves it
 /// as it is: off, or no loudness figure (yt-dlp's streams, podcast feeds).
 fn norm_db(status: &AudioStatus, shared: Option<&Shared>) -> Option<f32> {
+    if status.dac_bypass.load(Ordering::Relaxed) {
+        return None;
+    }
     let level = Normalize::from_u8(status.normalize.load(Ordering::Relaxed));
     if level == Normalize::Off {
         return None;
@@ -1496,6 +1518,16 @@ struct Output {
     /// Our mixer's output while no device has it; the device's `Bridge` holds it.
     slot: Arc<std::sync::Mutex<Option<MixerSource>>>,
     sink: Option<MixerDeviceSink>,
+    #[cfg(target_os = "android")]
+    dac: Option<crate::android::dac::UsbDacStream>,
+    #[cfg(target_os = "android")]
+    desired_rate: u32,
+    #[cfg(target_os = "android")]
+    negotiated_for_rate: u32,
+    #[cfg(target_os = "android")]
+    failed_dac_id: Option<i32>,
+    #[cfg(target_os = "android")]
+    mixer_rebuilt: bool,
     /// The network speakers playing, in place of `sink`.
     remote: Option<destination::Stream>,
     /// The network speakers being connected to (`Destination::key`): a sound card playing
@@ -1539,7 +1571,7 @@ impl Output {
         let channels = config.as_ref().and_then(|c| std::num::NonZero::new(output_channels(c.channels()))).unwrap_or(std::num::NonZero::new(2).unwrap());
         let rate = config.as_ref().and_then(|c| std::num::NonZero::new(c.sample_rate())).unwrap_or(std::num::NonZero::new(48_000).unwrap());
         let (mixer, source) = rodio::mixer::mixer(channels, rate);
-        status.mixer_rate.set(rate).unwrap();
+        status.mixer_rate.store(rate.get(), Ordering::Relaxed);
         let lost = Arc::new(AtomicBool::new(false));
         if destination.is_remote() {
             destination::discover();
@@ -1548,6 +1580,16 @@ impl Output {
             mixer,
             slot: Arc::new(std::sync::Mutex::new(Some(source))),
             sink: None,
+            #[cfg(target_os = "android")]
+            dac: None,
+            #[cfg(target_os = "android")]
+            desired_rate: rate.get(),
+            #[cfg(target_os = "android")]
+            negotiated_for_rate: 0,
+            #[cfg(target_os = "android")]
+            failed_dac_id: None,
+            #[cfg(target_os = "android")]
+            mixer_rebuilt: false,
             remote: None,
             connecting: None,
             handshake: None,
@@ -1569,15 +1611,62 @@ impl Output {
 
     /// Whether something's taking the mixer's samples, so what's done to a player happens.
     fn pulled(&self) -> bool {
+        #[cfg(target_os = "android")]
+        if self.dac.is_some() {
+            return true;
+        }
         self.sink.is_some() || self.remote.is_some()
     }
 
     /// Lets go of the device or speaker. A handshake still going is forgotten: its session
     /// is dropped when it comes.
     fn close(&mut self) {
+        #[cfg(target_os = "android")]
+        {
+            self.dac = None;
+        }
         self.sink = None;
         self.remote = None;
         self.connecting = None;
+    }
+
+    #[cfg(target_os = "android")]
+    fn set_desired_rate(&mut self, rate: u32) {
+        if rate > 0 {
+            self.desired_rate = rate;
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    fn rate_changed(&self) -> bool {
+        self.dac.is_some() && self.desired_rate > 0 && self.desired_rate != self.negotiated_for_rate
+    }
+
+    #[cfg(target_os = "android")]
+    fn rebuild_mixer(&mut self, rate: u32, status: &AudioStatus) {
+        if rate == 0 || status.mixer_rate().map(|r| r.get()) == Some(rate) {
+            return;
+        }
+        let channels = std::num::NonZero::new(2).unwrap();
+        let nz_rate = std::num::NonZero::new(rate).unwrap();
+        let (mixer, source) = rodio::mixer::mixer(channels, nz_rate);
+        self.mixer = mixer;
+        *self.slot.lock().unwrap() = Some(source);
+        status.mixer_rate.store(rate, Ordering::Relaxed);
+        self.mixer_rebuilt = true;
+    }
+
+    #[cfg(target_os = "android")]
+    fn take_mixer_rebuilt(&mut self) -> bool {
+        std::mem::take(&mut self.mixer_rebuilt)
+    }
+
+    #[cfg(target_os = "android")]
+    fn active_usb_dac(&self) -> Option<i32> {
+        if self.remote.is_some() || card(&self.destination).is_some() {
+            return None;
+        }
+        crate::android::dac::active_device_id().filter(|&id| self.failed_dac_id != Some(id))
     }
 
     /// Whether the speakers in use pause themselves: see `destination::Stream::pauses`.
@@ -1650,6 +1739,12 @@ impl Output {
             }
         };
         // The sound card that played meanwhile gives the mixer back.
+        #[cfg(target_os = "android")]
+        {
+            self.dac = None;
+            status.dac_bypass.store(false, Ordering::Relaxed);
+            crate::android::bridge::clear_usb_dac();
+        }
         self.sink = None;
         // Failing from here, the sound card stands in, and isn't left to try them again
         // (and fail again) at once: `open` would otherwise connect anew.
@@ -1722,6 +1817,75 @@ impl Output {
         self.close();
         self.device = None;
         status.remote_gone();
+        #[cfg(target_os = "android")]
+        if let Some(dac_id) = self.active_usb_dac() {
+            let req_rate = if self.desired_rate > 0 {
+                self.desired_rate
+            } else {
+                status.mixer_rate().map_or(48_000, |r| r.get())
+            };
+            if let Some((neg_rate, fmt, bp)) = crate::android::bridge::configure_usb_dac(dac_id, req_rate) {
+                self.rebuild_mixer(neg_rate, status);
+                status.dac_bypass.store(true, Ordering::Relaxed);
+                let opened_dac = self.take_source().and_then(|source| {
+                    let bridge = Bridge::new(source, self.slot.clone(), status, true);
+                    crate::android::dac::UsbDacStream::open(
+                        dac_id,
+                        neg_rate,
+                        fmt,
+                        bp,
+                        Box::new(bridge),
+                        self.reporter(tx.clone()),
+                    )
+                });
+                let matched_dac = match opened_dac {
+                    Some(stream) if stream.sample_rate != neg_rate => {
+                        let actual = stream.sample_rate;
+                        drop(stream);
+                        self.rebuild_mixer(actual, status);
+                        self.take_source().and_then(|source| {
+                            let bridge = Bridge::new(source, self.slot.clone(), status, true);
+                            crate::android::dac::UsbDacStream::open(
+                                dac_id,
+                                actual,
+                                fmt,
+                                false,
+                                Box::new(bridge),
+                                self.reporter(tx.clone()),
+                            )
+                            .filter(|s| s.sample_rate == actual)
+                        })
+                    }
+                    other => other,
+                };
+                if let Some(stream) = matched_dac {
+                    status.latency_ms.store(stream.latency_ms, Ordering::Relaxed);
+                    status.cast_clock.store(false, Ordering::Relaxed);
+                    self.negotiated_for_rate = req_rate;
+                    self.device = Some(format!("android-usb-dac:{dac_id}"));
+                    log::info!(
+                        "audio: USB DAC {:?} (id={dac_id}, bit_perfect={}, exclusive={}, {} Hz / hw {} Hz, {}, {} ms)",
+                        crate::android::dac::active_device_name(),
+                        stream.bit_perfect,
+                        stream.exclusive,
+                        stream.sample_rate,
+                        stream.hardware_rate,
+                        crate::android::dac::format_name(stream.format),
+                        stream.latency_ms,
+                    );
+                    self.dac = Some(stream);
+                    return true;
+                }
+            }
+            crate::android::bridge::clear_usb_dac();
+            status.dac_bypass.store(false, Ordering::Relaxed);
+            self.failed_dac_id = Some(dac_id);
+        }
+        #[cfg(target_os = "android")]
+        {
+            status.dac_bypass.store(false, Ordering::Relaxed);
+            crate::android::bridge::clear_usb_dac();
+        }
         let report = self.reporter(tx);
         let Some(device) = target(card(&self.destination)) else {
             return false;
@@ -1776,6 +1940,13 @@ impl Output {
                 return false;
             }
         };
+        #[cfg(target_os = "android")]
+        {
+            let sink_rate = sink.config().sample_rate().get();
+            if status.mixer_rate().map(|r| r.get()) != Some(sink_rate) {
+                self.rebuild_mixer(sink_rate, status);
+            }
+        }
         let Some(source) = self.take_source() else { return false };
         let mut sink = sink;
         sink.log_on_drop(false);
@@ -1811,7 +1982,18 @@ impl Output {
         }
         let want = match self.remote_target() {
             Some((key, ..)) => Some(key),
-            None => target(card(&self.destination)).and_then(|d| device_id(&d)),
+            None => {
+                #[cfg(target_os = "android")]
+                if let Some(dac_id) = self.active_usb_dac() {
+                    Some(format!("android-usb-dac:{dac_id}"))
+                } else {
+                    target(card(&self.destination)).and_then(|d| device_id(&d))
+                }
+                #[cfg(not(target_os = "android"))]
+                {
+                    target(card(&self.destination)).and_then(|d| device_id(&d))
+                }
+            }
         };
         want.is_some() && want != self.device
     }
@@ -2321,6 +2503,8 @@ struct Bridge {
     stereo: Option<stereo::Stereo>,
     /// Last, after the volume, so it only acts on what would really clip.
     limiter: limiter::Limiter,
+    /// When true (Android USB DAC bypass), skip all post-mixer DSP and pass samples straight through.
+    dac_bypass: Arc<AtomicBool>,
 }
 
 impl Bridge {
@@ -2332,13 +2516,29 @@ impl Bridge {
         let reverb = reverb::Reverb::new(status.reverb.clone(), rate);
         let stereo = stereo.then(|| stereo::Stereo::new(status.stereo.clone(), rate));
         let limiter = limiter::Limiter::new(status.limit.clone(), rate, channels);
-        Self { inner: Some(source), slot, frame: vec![0.0; channels.max(1) as usize], at: 0, eq, bass, reverb, stereo, limiter }
+        Self {
+            inner: Some(source),
+            slot,
+            frame: vec![0.0; channels.max(1) as usize],
+            at: 0,
+            eq,
+            bass,
+            reverb,
+            stereo,
+            limiter,
+            dac_bypass: status.dac_bypass.clone(),
+        }
     }
 }
 
 impl Iterator for Bridge {
     type Item = rodio::Sample;
     fn next(&mut self) -> Option<Self::Item> {
+        if self.dac_bypass.load(Ordering::Relaxed) {
+            let sample = self.inner.as_mut().and_then(Iterator::next).unwrap_or(0.0);
+            self.at = (self.at + 1) % self.frame.len();
+            return Some(sample);
+        }
         let channel = self.at;
         self.at = (self.at + 1) % self.frame.len();
         if channel == 0 {
@@ -2401,6 +2601,13 @@ pub fn spawn(volume: f32, log_volume: bool, device: Destination, events: Sender<
     status.duck_gain.store(1.0f32.to_bits(), Ordering::Relaxed);
     status.log_volume.store(log_volume, Ordering::Relaxed);
     let st = status.clone();
+    #[cfg(target_os = "android")]
+    {
+        let dac_tx = tx.clone();
+        crate::android::dac::register_dac_change_handler(move || {
+            let _ = dac_tx.send(AudioCmd::UsbDacChanged);
+        });
+    }
     std::thread::Builder::new()
         .name("audio".into())
         .spawn({
@@ -2520,6 +2727,8 @@ fn run(
     let mut held = false;
     // Whether the volume was the speaker's, last time round: it changes hands with the output.
     let mut on_speaker = false;
+    #[cfg(target_os = "android")]
+    let mut on_dac = false;
     // The hook preview playing, and ones fading out.
     let mut preview: Option<Preview> = None;
     let mut leaving: Vec<(Player, Arc<Shared>)> = Vec::new();
@@ -2563,9 +2772,28 @@ fn run(
                 if !output.is_open() {
                     output.remote_retry = true;
                 }
-                if (!output.is_open() || output.default_changed()) && !output.open(tx.clone(), &status) {
+                #[cfg(target_os = "android")]
+                {
+                    let song_rate = rodio::Source::sample_rate(&decoder).get();
+                    output.set_desired_rate(song_rate);
+                }
+                let need_open = !output.is_open() || output.default_changed() || {
+                    #[cfg(target_os = "android")]
+                    {
+                        output.rate_changed()
+                    }
+                    #[cfg(not(target_os = "android"))]
+                    {
+                        false
+                    }
+                };
+                if need_open && !output.open(tx.clone(), &status) {
                     let _ = events.send(AudioEvent::Error(crate::tr!("audio-no-device").to_owned()));
                     wake();
+                }
+                #[cfg(target_os = "android")]
+                if output.take_mixer_rebuilt() {
+                    fading.clear();
                 }
                 clear_queued(&mut queued, &mut prepare_sent, true);
                 // The song in before the mixer gets it: the mixer takes the format it starts with.
@@ -2693,6 +2921,15 @@ fn run(
                 let (cancelled, started) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
                 let gate = GaplessGate { generation, cancelled: cancelled.clone(), prev_failed, started: started.clone(), tx: tx.clone() };
                 let rate = next_tempo.song_rate().get();
+                #[cfg(target_os = "android")]
+                if status.dac_bypass.load(Ordering::Relaxed)
+                    && status.mixer_rate().is_some_and(|mr| mr.get() != rate)
+                {
+                    if shared.as_ref().is_none_or(|c| !Arc::ptr_eq(c, &s)) {
+                        s.cancel();
+                    }
+                    continue;
+                }
                 let next_speed = next_tempo.speed().clone();
                 player.append(Meter::new(*next_tempo, status.clone(), 0, next_fade_out.clone()).with_norm(next_norm.clone()).with_gate(gate));
                 log::debug!("audio: queued gapless generation {generation} behind {after} (norm {gain:.3})");
@@ -3048,6 +3285,12 @@ fn run(
                 // Paused long enough, the device was let go: a seek in place waits on it.
                 if !output.is_open() && output.open(tx.clone(), &status) {
                     idle_since = Some(Instant::now());
+                    #[cfg(target_os = "android")]
+                    if output.take_mixer_rebuilt() {
+                        fading.clear();
+                        clear(&mut player, &output);
+                        seekable = false;
+                    }
                 }
                 // A seekable decoder already indexed the (fully downloaded) file. Without a
                 // device to take the seek, a new decoder (below) instead.
@@ -3201,8 +3444,63 @@ fn run(
                     p.gain.store(norm_gain(&status, Some(&p.shared)).to_bits(), Ordering::Relaxed);
                 }
             }
+            Ok(AudioCmd::Shutdown(ack)) => {
+                status.preview_seq.fetch_add(1, Ordering::Relaxed);
+                end_preview(&mut preview, &mut leaving, &status);
+                clear_queued(&mut queued, &mut prepare_sent, true);
+                clear(&mut player, &output);
+                fading.clear();
+                if let Some(old) = shared.take() {
+                    old.cancel();
+                }
+                status.live_gen.store(0, Ordering::Release);
+                status.playing.store(false, Ordering::Relaxed);
+                status.dac_bypass.store(false, Ordering::Relaxed);
+                output.close();
+                output.device = None;
+                status.remote_gone();
+                if let Some(done) = ack {
+                    let _ = done.send(());
+                }
+                return;
+            }
+            #[cfg(target_os = "android")]
+            Ok(AudioCmd::UsbDacChanged) => {
+                output.failed_dac_id = None;
+                let was_dac = output.dac.is_some();
+                let has_dac = crate::android::dac::active_device_id().is_some();
+                if output.is_open() || idle_since.is_none() {
+                    output.open(tx.clone(), &status);
+                    if was_dac && !has_dac && !player.is_paused() && (current != 0 || !fading.is_empty()) {
+                        log::info!("audio: USB DAC unplugged, pausing");
+                        clear_queued(&mut queued, &mut prepare_sent, false);
+                        status.hushed.store(true, Ordering::Relaxed);
+                        status.silence();
+                        pause_at = None;
+                        player.pause();
+                        fading.iter().for_each(|f| f.player.pause());
+                        status.playing.store(false, Ordering::Relaxed);
+                        wake();
+                    }
+                }
+            }
             Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
             Err(crossbeam_channel::RecvTimeoutError::Disconnected) => return,
+        }
+
+        #[cfg(target_os = "android")]
+        if output.take_mixer_rebuilt() {
+            let was_playing = !player.is_paused();
+            clear_queued(&mut queued, &mut prepare_sent, true);
+            fading.clear();
+            clear(&mut player, &output);
+            if was_playing {
+                player.play();
+            }
+            seekable = false;
+            if current != 0 && shared.is_some() {
+                let _ = tx.send(AudioCmd::Seek(song_pos(&song_ms)));
+            }
         }
 
         if preview.as_ref().is_some_and(|p| p.player.empty()) {
@@ -3313,12 +3611,42 @@ fn run(
             // The slider may have just become the speaker's own level.
             wake();
         }
+        #[cfg(target_os = "android")]
+        {
+            let dac_now = status.dac_bypass.load(Ordering::Relaxed);
+            if dac_now != on_dac {
+                on_dac = dac_now;
+                let v = bar_gain(&status, &output, f32::from_bits(status.volume.load(Ordering::Relaxed))) * sleep_vol;
+                player.set_volume(v);
+                norm.store(norm_gain(&status, shared.as_deref()).to_bits(), Ordering::Relaxed);
+                if shared.is_some() {
+                    show_norm(&status, shared.as_deref());
+                }
+                if let Some(q) = &queued {
+                    q.norm.store(norm_gain(&status, Some(&q.shared)).to_bits(), Ordering::Relaxed);
+                }
+                for f in &fading {
+                    f.player.set_volume(v);
+                    f.norm.store(norm_gain(&status, f.shared.as_deref()).to_bits(), Ordering::Relaxed);
+                }
+                if let Some(p) = &preview {
+                    p.player.set_volume(bar_gain(&status, &output, f32::from_bits(status.volume.load(Ordering::Relaxed))));
+                    p.gain.store(norm_gain(&status, Some(&p.shared)).to_bits(), Ordering::Relaxed);
+                }
+                wake();
+            }
+        }
         // Let go of the device once nothing has played for a while; playing opens it again.
         if ((current != 0 || !fading.is_empty()) && !player.is_paused()) || preview.is_some() || !leaving.is_empty() {
             idle_since = None;
         } else if idle_since.get_or_insert_with(Instant::now).elapsed() >= IDLE_CLOSE && output.is_open() {
             log::info!("audio: nothing playing, letting go of the output device");
             output.close();
+            #[cfg(target_os = "android")]
+            {
+                status.dac_bypass.store(false, Ordering::Relaxed);
+                crate::android::bridge::clear_usb_dac();
+            }
             output.device = None;
             status.remote_gone();
         }
@@ -4355,7 +4683,7 @@ mod tests {
         let slot = Arc::new(std::sync::Mutex::new(None));
         let (eq, stereo, limiter) = (eq::Eq::new(status.eq.clone(), 48_000, 2), Some(stereo::Stereo::new(status.stereo.clone(), 48_000)), limiter::Limiter::new(status.limit.clone(), 48_000, 2));
         let (bass, reverb) = (bass::Bass::new(status.bass.clone(), 48_000, 2), reverb::Reverb::new(status.reverb.clone(), 48_000));
-        let bridge = Bridge { inner: Some(source), slot: slot.clone(), frame: vec![0.0; 2], at: 0, eq, bass, reverb, stereo, limiter };
+        let bridge = Bridge { inner: Some(source), slot: slot.clone(), frame: vec![0.0; 2], at: 0, eq, bass, reverb, stereo, limiter, dac_bypass: status.dac_bypass.clone() };
         let (mut eq, mut limiter) = (eq::Eq::new(status.eq.clone(), 48_000, 2), limiter::Limiter::new(status.limit.clone(), 48_000, 2));
         let want = samples.iter().enumerate().map(|(n, s)| limiter.process(eq.process(*s, n % 2), n % 2));
         assert!(bridge.take(samples.len()).map(f32::to_bits).eq(want.map(f32::to_bits)));

@@ -15,7 +15,7 @@ fn output(rate: u32) -> (Arc<AudioStatus>, Mixer, MixerSource) {
     let rate = NonZero::new(rate).unwrap();
     let (mixer, source) = rodio::mixer::mixer(NonZero::new(2).unwrap(), rate);
     let status = Arc::new(AudioStatus::default());
-    status.mixer_rate.set(rate).unwrap();
+    status.mixer_rate.store(rate.get(), Ordering::Relaxed);
     (status, mixer, source)
 }
 

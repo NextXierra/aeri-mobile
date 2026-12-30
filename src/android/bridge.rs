@@ -297,6 +297,34 @@ pub fn set_soft_input_visible(visible: bool) {
     });
 }
 
+// ------------------------------------------------------------------ USB DAC (Android 14+ Bit-Perfect)
+
+pub fn configure_usb_dac(device_id: i32, sample_rate: u32) -> Option<(u32, i32, bool)> {
+    let packed = with_env(|env, activity| {
+        env.call_method(
+            activity,
+            jni_str!("configureUsbDac"),
+            jni_sig!("(II)J"),
+            &[JValue::Int(device_id), JValue::Int(sample_rate as i32)],
+        )?
+        .j()
+    })?;
+    if packed <= 0 {
+        return None;
+    }
+    let rate = (packed & 0xFFFF_FFFF) as u32;
+    let fmt = ((packed >> 32) & 0xFF) as i32;
+    let bit_perfect = ((packed >> 40) & 1) != 0;
+    (rate > 0).then_some((rate, fmt, bit_perfect))
+}
+
+pub fn clear_usb_dac() {
+    with_env(|env, activity| {
+        env.call_method(activity, jni_str!("clearUsbDac"), jni_sig!("()V"), &[])?;
+        Ok(())
+    });
+}
+
 // ------------------------------------------------------------------ Permissions
 
 pub fn request_record_audio_permission() -> bool {
@@ -586,6 +614,35 @@ pub extern "system" fn Java_app_aerimusic_aeri_NativeBridge_nativeFlushState<'ca
 ) {
     let _ = env.with_env(|_| -> jni::errors::Result<()> {
         super::flush_state_sync();
+        Ok(())
+    });
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_aerimusic_aeri_NativeBridge_nativeShutdown<'caller>(
+    mut env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+) {
+    let _ = env.with_env(|_| -> jni::errors::Result<()> {
+        super::shutdown_sync();
+        Ok(())
+    });
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_aerimusic_aeri_NativeBridge_nativeOnUsbDacChanged<'caller>(
+    mut env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    device_id: jni::sys::jint,
+    product_name: JString<'caller>,
+) {
+    let _ = env.with_env(|env| -> jni::errors::Result<()> {
+        let name = if product_name.is_null() {
+            String::new()
+        } else {
+            product_name.try_to_string(env).unwrap_or_default()
+        };
+        super::dac::on_usb_dac_changed(device_id, name);
         Ok(())
     });
 }
