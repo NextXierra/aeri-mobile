@@ -9,7 +9,6 @@ import android.media.AudioManager
 import android.media.AudioMixerAttributes
 import android.os.Handler
 import android.os.Looper
-import android.util.Log
 import kotlin.math.abs
 
 object UsbDacManager {
@@ -99,7 +98,15 @@ object UsbDacManager {
             }
         }
         if (changed) {
-            Log.i(TAG, if (newId >= 0) "USB DAC detected: id=$newId name=$newName" else "USB DAC disconnected")
+            if (chosen != null) {
+                val typeName = if (chosen.type == AudioDeviceInfo.TYPE_USB_DEVICE) "USB_DEVICE" else "USB_HEADSET"
+                AeriLog.i(
+                    TAG,
+                    "USB DAC detected: id=$newId type=$typeName name=$newName rates=[${chosen.sampleRates.joinToString()}] encodings=[${chosen.encodings.joinToString()}]",
+                )
+            } else {
+                AeriLog.i(TAG, "USB DAC disconnected")
+            }
             if (!MediaPlaybackService.shuttingDown) {
                 runCatching { NativeBridge.nativeOnUsbDacChanged(newId, newName) }
             }
@@ -150,15 +157,22 @@ object UsbDacManager {
         val safeReq = if (requestedRate > 0) requestedRate else 48000
 
         // Path A: Android 14+ native Bit-Perfect USB mixer attributes
-        val bitPerfectAttrs = runCatching { am.getSupportedMixerAttributes(device) }
+        val allAttrs = runCatching { am.getSupportedMixerAttributes(device) }
+            .onFailure { AeriLog.w(TAG, "getSupportedMixerAttributes failed for device=$deviceId: ${it.message}") }
             .getOrDefault(emptyList())
-            .filter { attr ->
-                val fmt = attr.format
-                attr.mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT &&
-                    (fmt.channelMask == AudioFormat.CHANNEL_OUT_STEREO || fmt.channelCount == 2) &&
-                    fmt.sampleRate > 0 &&
-                    encodingPriority(fmt.encoding) > 0
-            }
+        AeriLog.i(TAG, "device=$deviceId supportedMixerAttributes count=${allAttrs.size} req=${safeReq}Hz")
+        allAttrs.forEachIndexed { idx, attr ->
+            val fmt = attr.format
+            val beh = if (attr.mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT) "BIT_PERFECT" else "DEFAULT(${attr.mixerBehavior})"
+            AeriLog.i(TAG, "  mixerAttr[$idx]: behavior=$beh rate=${fmt.sampleRate}Hz enc=${fmt.encoding} ch=${fmt.channelCount} mask=${fmt.channelMask}")
+        }
+        val bitPerfectAttrs = allAttrs.filter { attr ->
+            val fmt = attr.format
+            attr.mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT &&
+                (fmt.channelMask == AudioFormat.CHANNEL_OUT_STEREO || fmt.channelCount == 2) &&
+                fmt.sampleRate > 0 &&
+                encodingPriority(fmt.encoding) > 0
+        }
 
         if (bitPerfectAttrs.isNotEmpty()) {
             val bestRate = pickBestRate(bitPerfectAttrs.map { it.format.sampleRate }, safeReq)
@@ -173,18 +187,22 @@ object UsbDacManager {
                 }
                 val ok = runCatching {
                     am.setPreferredMixerAttributes(mediaAudioAttributes, device, best)
+                }.onFailure {
+                    AeriLog.w(TAG, "setPreferredMixerAttributes threw for device=$deviceId: ${it.message}")
                 }.getOrDefault(false)
                 if (ok) {
                     activePreferredDevice = device
                     val aaudioFmt = encodingToAaudio(best.format.encoding)
-                    Log.i(
+                    AeriLog.i(
                         TAG,
                         "Bit-Perfect granted: device=$deviceId req=${safeReq}Hz negotiated=${bestRate}Hz enc=${best.format.encoding} aaudioFmt=$aaudioFmt",
                     )
                     return packResult(bestRate, aaudioFmt, true)
                 }
-                Log.w(TAG, "setPreferredMixerAttributes returned false for device=$deviceId rate=${bestRate}Hz")
+                AeriLog.w(TAG, "setPreferredMixerAttributes returned false for device=$deviceId rate=${bestRate}Hz enc=${best.format.encoding}")
             }
+        } else {
+            AeriLog.i(TAG, "HAL exposes no stereo PCM BIT_PERFECT mixer attributes for device=$deviceId")
         }
 
         // Path B: HAL does not expose or grant Bit-Perfect; use native rate + best PCM for AAudio Exclusive fallback
@@ -195,7 +213,7 @@ object UsbDacManager {
             .filter { encodingPriority(it) > 0 }
             .maxByOrNull(::encodingPriority)
         val aaudioFmt = bestEnc?.let(::encodingToAaudio) ?: AAUDIO_FORMAT_PCM_FLOAT
-        Log.i(
+        AeriLog.i(
             TAG,
             "Bit-Perfect unavailable, fallback config: device=$deviceId req=${safeReq}Hz chosen=${chosenRate}Hz enc=${bestEnc ?: -1} aaudioFmt=$aaudioFmt",
         )
@@ -208,6 +226,6 @@ object UsbDacManager {
         val am = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         runCatching { am.clearPreferredMixerAttributes(mediaAudioAttributes, dev) }
         activePreferredDevice = null
-        Log.i(TAG, "Cleared preferred USB mixer attributes for device=${dev.id}")
+        AeriLog.i(TAG, "Cleared preferred USB mixer attributes for device=${dev.id}")
     }
 }

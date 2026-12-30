@@ -1394,13 +1394,13 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
         if show_logo && cfg!(target_os = "macos") {
             brand(app, ui);
         }
-        ui.add_space(if mobile { 6.0 } else { 12.0 });
+        ui.add_space(if mobile { 2.0 } else { 12.0 });
 
         // Room for the account button, and the window buttons when they're over this row;
         // in a narrow window the box gives way rather than run under them.
         let end_gap = if mobile { 14.0 } else { 20.0 };
         let loading_w = if app.loading { 36.0 } else { 0.0 };
-        let reserve = (if mobile { 94.0 } else if in_notch { 0.0 } else { 50.0 }) + loading_w + super::titlebar::right_gap(ui.ctx(), ui.max_rect(), end_gap);
+        let reserve = (if mobile { 46.0 } else if in_notch { 0.0 } else { 50.0 }) + loading_w + super::titlebar::right_gap(ui.ctx(), ui.max_rect(), end_gap);
         let narrowest = if ui.max_rect().width() < 500.0 {
             72.0_f32.min((ui.max_rect().right() - ui.cursor().left() - reserve).max(0.0))
         } else if super::titlebar::custom() {
@@ -1415,7 +1415,7 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
             reserve,
             (narrowest, sl.max_px),
             tb.capsule_px,
-            app.centered_search_bar,
+            app.centered_search_bar || mobile,
         );
         if lead > 0.0 {
             ui.add_space(lead);
@@ -1582,18 +1582,6 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
             if !in_notch {
                 let (r, resp) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::click());
                 account_button(app, ui, r, resp, 18.0);
-                if mobile {
-                    ui.add_space(6.0);
-                    let sr = icon_button(ui, icon::SETTINGS, 20.0, crate::tr!("settings-title"), app.settings_open);
-                    if sr.clicked() {
-                        if app.settings_open {
-                            app.settings_open = false;
-                        } else {
-                            app.settings_page = false;
-                            app.actions.push(Action::Go(Page::Settings));
-                        }
-                    }
-                }
             }
             if app.loading {
                 ui.add_space(10.0);
@@ -1622,8 +1610,12 @@ fn account_button(app: &mut App, ui: &mut Ui, r: Rect, resp: egui::Response, rad
         icon_at(ui, r.center(), icon::USER, 18.0 * scale.max(0.75), theme::text_dim());
     }
     if resp.clicked() {
-        app.settings_tab = super::pages::SettingsTab::Account;
-        app.settings_page = true;
+        if super::mobile_portrait(ui.ctx()) {
+            app.settings_page = false;
+        } else {
+            app.settings_tab = super::pages::SettingsTab::Account;
+            app.settings_page = true;
+        }
         app.actions.push(Action::Go(Page::Settings));
     }
 }

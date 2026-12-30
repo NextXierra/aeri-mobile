@@ -125,6 +125,8 @@ class MainActivity : GameActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        activeActivity = java.lang.ref.WeakReference(this)
+        AeriLog.i("Activity", "onCreate")
         vault = VaultStore(this)
         MediaPlaybackService.ensureChannels(this)
         UsbDacManager.start(this)
@@ -529,18 +531,77 @@ class MainActivity : GameActivity() {
         UsbDacManager.clearPreferred(this)
     }
 
+    @Suppress("unused")
+    fun shareLogFile(content: String) {
+        runOnUiThread {
+            runCatching {
+                val dir = File(cacheDir, "logs").apply { mkdirs() }
+                val outFile = File(dir, "aeri-logs.txt")
+                val header = buildString {
+                    appendLine("=== Aeri Mobile Diagnostic Log ===")
+                    appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL} (${Build.DEVICE})")
+                    appendLine("Android: ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+                    appendLine()
+                }
+                outFile.writeText(header + content)
+                val uri = androidx.core.content.FileProvider.getUriForFile(
+                    this,
+                    "${packageName}.fileprovider",
+                    outFile,
+                )
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    putExtra(Intent.EXTRA_SUBJECT, "Aeri Mobile Logs")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                startActivity(Intent.createChooser(send, "Aeri Logs"))
+            }.onFailure {
+                AeriLog.w("Activity", "shareLogFile failed: ${it.message}")
+            }
+        }
+    }
+
     override fun onDestroy() {
+        if (activeActivity?.get() === this) {
+            activeActivity = null
+        }
+        val closingApp = isFinishing ||
+            (!isChangingConfigurations && MediaPlaybackService.activeInstance == null) ||
+            MediaPlaybackService.shuttingDown
+        AeriLog.i(
+            "Activity",
+            "onDestroy closingApp=$closingApp isFinishing=$isFinishing changingCfg=$isChangingConfigurations svcActive=${MediaPlaybackService.activeInstance != null} shuttingDown=${MediaPlaybackService.shuttingDown}",
+        )
+        if (closingApp) {
+            MediaPlaybackService.stopForShutdown(this)
+            runCatching { NativeBridge.nativeShutdown() }
+        }
         UsbDacManager.stop(this)
         UsbDacManager.clearPreferred(this)
         if (wakeLock?.isHeld == true) wakeLock?.release()
         if (multicastLock?.isHeld == true) multicastLock?.release()
         super.onDestroy()
+        if (closingApp) {
+            MediaPlaybackService.scheduleCleanExit(150L)
+        }
     }
 
     companion object {
         const val EXTRA_OPEN_NOW_PLAYING = "open_now_playing"
         private const val PREFS_NAME = "aeri_prefs"
         private const val PREF_DOWNLOADS_TREE_URI = "custom_downloads_tree_uri"
+
+        @Volatile var activeActivity: java.lang.ref.WeakReference<MainActivity>? = null
+
+        fun finishForShutdown() {
+            val act = activeActivity?.get() ?: return
+            act.runOnUiThread {
+                if (!act.isFinishing && !act.isDestroyed) {
+                    runCatching { act.finishAndRemoveTask() }
+                }
+            }
+        }
 
         init {
             System.loadLibrary("c++_shared")

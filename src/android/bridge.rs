@@ -325,6 +325,19 @@ pub fn clear_usb_dac() {
     });
 }
 
+pub fn share_log_file(content: &str) {
+    with_env(|env, activity| {
+        let j_content = env.new_string(content)?;
+        env.call_method(
+            activity,
+            jni_str!("shareLogFile"),
+            jni_sig!("(Ljava/lang/String;)V"),
+            &[JValue::Object(j_content.as_ref())],
+        )?;
+        Ok(())
+    });
+}
+
 // ------------------------------------------------------------------ Permissions
 
 pub fn request_record_audio_permission() -> bool {
@@ -643,6 +656,29 @@ pub extern "system" fn Java_app_aerimusic_aeri_NativeBridge_nativeOnUsbDacChange
             product_name.try_to_string(env).unwrap_or_default()
         };
         super::dac::on_usb_dac_changed(device_id, name);
+        Ok(())
+    });
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_aerimusic_aeri_NativeBridge_nativeLog<'caller>(
+    mut env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    tag: JString<'caller>,
+    msg: JString<'caller>,
+) {
+    let _ = env.with_env(|env| -> jni::errors::Result<()> {
+        let t = if tag.is_null() {
+            String::new()
+        } else {
+            tag.try_to_string(env).unwrap_or_default()
+        };
+        let m = if msg.is_null() {
+            String::new()
+        } else {
+            msg.try_to_string(env).unwrap_or_default()
+        };
+        super::log_from_kotlin(&t, &m);
         Ok(())
     });
 }

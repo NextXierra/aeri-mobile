@@ -98,6 +98,7 @@ class MediaPlaybackService : Service() {
     override fun onCreate() {
         super.onCreate()
         activeInstance = this
+        AeriLog.i("Service", "onCreate")
         ensureChannels(this)
         audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -461,7 +462,7 @@ class MediaPlaybackService : Service() {
         }
     }
 
-    override fun onTaskRemoved(rootIntent: Intent?) {
+    private fun teardownForShutdown() {
         shuttingDown = true
         if (activeInstance === this) {
             activeInstance = null
@@ -477,14 +478,20 @@ class MediaPlaybackService : Service() {
         runCatching { session.isActive = false }
         runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         runCatching { notificationManager.cancel(NOTIF_ID) }
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        AeriLog.i("Service", "onTaskRemoved")
+        teardownForShutdown()
         runCatching { NativeBridge.nativeShutdown() }
+        MainActivity.finishForShutdown()
         stopSelf()
         super.onTaskRemoved(rootIntent)
-        // Fallback clean exit if the OS delays onDestroy(); normally onDestroy() replaces this with a 50ms exit.
-        mainHandler.postDelayed(exitRunnable, 500L)
+        scheduleCleanExit(300L)
     }
 
     override fun onDestroy() {
+        AeriLog.i("Service", "onDestroy shuttingDown=$shuttingDown")
         if (activeInstance === this) {
             activeInstance = null
         }
@@ -494,8 +501,7 @@ class MediaPlaybackService : Service() {
         runCatching { session.release() }
         super.onDestroy()
         if (shuttingDown) {
-            mainHandler.removeCallbacks(exitRunnable)
-            mainHandler.postDelayed(exitRunnable, 50L)
+            scheduleCleanExit(150L)
         }
     }
 
@@ -565,6 +571,30 @@ class MediaPlaybackService : Service() {
         @Volatile var activeInstance: MediaPlaybackService? = null
         @Volatile var pendingMeta: PendingMeta? = null
         @Volatile var pendingPlayback: PendingPlayback? = null
+
+        fun scheduleCleanExit(delayMs: Long) {
+            mainHandler.removeCallbacks(exitRunnable)
+            mainHandler.postDelayed(exitRunnable, delayMs)
+        }
+
+        fun stopForShutdown(context: Context) {
+            AeriLog.i("Service", "stopForShutdown active=${activeInstance != null}")
+            shuttingDown = true
+            pendingMeta = null
+            pendingPlayback = null
+            mainHandler.removeCallbacksAndMessages(null)
+            val inst = activeInstance
+            if (inst != null) {
+                inst.teardownForShutdown()
+                inst.stopSelf()
+            } else {
+                runCatching {
+                    val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                    nm.cancel(NOTIF_ID)
+                }
+                runCatching { context.stopService(Intent(context, MediaPlaybackService::class.java)) }
+            }
+        }
 
         fun updatePendingMetadata(title: String, artist: String, album: String, durationMs: Long, coverPath: String) {
             if (shuttingDown) return

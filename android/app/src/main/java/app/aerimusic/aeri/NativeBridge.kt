@@ -13,4 +13,5 @@ object NativeBridge {
     @JvmStatic external fun nativeFlushState()
     @JvmStatic external fun nativeShutdown()
     @JvmStatic external fun nativeOnUsbDacChanged(deviceId: Int, productName: String)
+    @JvmStatic external fun nativeLog(tag: String, msg: String)
 }

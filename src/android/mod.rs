@@ -35,6 +35,9 @@ static APP_REF: OnceLock<Arc<Mutex<ui::App>>> = OnceLock::new();
 static SAVE_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
 static IN_BACKGROUND: AtomicBool = AtomicBool::new(false);
 static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
+static LOG_INITIALIZED: AtomicBool = AtomicBool::new(false);
+static LOG_EPOCH: LazyLock<std::time::Instant> = LazyLock::new(std::time::Instant::now);
+static EARLY_KOTLIN_LOGS: LazyLock<Mutex<Vec<String>>> = LazyLock::new(Default::default);
 static OPEN_NP_PENDING: AtomicBool = AtomicBool::new(false);
 static BG_WAKE: LazyLock<(Mutex<u64>, Condvar)> = LazyLock::new(|| (Mutex::new(0), Condvar::new()));
 
@@ -103,6 +106,7 @@ pub fn shutdown_sync() {
     if SHUTTING_DOWN.swap(true, Ordering::AcqRel) {
         return;
     }
+    log::info!("android: shutdown_sync begin");
     IN_BACKGROUND.store(false, Ordering::Release);
     notify_bg_ticker();
     if let Some(app) = APP_REF.get() {
@@ -111,6 +115,8 @@ pub fn shutdown_sync() {
         persist_app_ron(&mut guard);
         guard.shutdown_android();
     }
+    log::info!("android: shutdown_sync complete");
+    log::logger().flush();
 }
 
 pub fn set_app_in_background(in_bg: bool) {
@@ -258,7 +264,8 @@ impl log::Log for AndroidLogger {
         if let Some(file) = &self.file
             && let Ok(mut f) = file.lock()
         {
-            let _ = writeln!(f, "{} {line}", record.level());
+            let _ = writeln!(f, "{:>8.3}s {} {line}", LOG_EPOCH.elapsed().as_secs_f64(), record.level());
+            let _ = f.flush();
         }
     }
 
@@ -272,6 +279,7 @@ impl log::Log for AndroidLogger {
 }
 
 fn init_logging(dir: &std::path::Path) {
+    let _ = *LOG_EPOCH;
     let prev = dir.join("aeri.prev.log");
     let cur = dir.join("aeri.log");
     if cur.exists() {
@@ -280,11 +288,56 @@ fn init_logging(dir: &std::path::Path) {
     let logger = AndroidLogger::new(Some(cur));
     let _ = log::set_boxed_logger(Box::new(logger));
     log::set_max_level(log::LevelFilter::Trace);
+    LOG_INITIALIZED.store(true, Ordering::Release);
+    let pending = {
+        let mut guard = EARLY_KOTLIN_LOGS.lock().unwrap_or_else(|e| e.into_inner());
+        std::mem::take(&mut *guard)
+    };
+    for entry in pending {
+        log::info!(target: "ytm_rs::kotlin", "{entry}");
+    }
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         log::error!("thread '{}' {info}", std::thread::current().name().unwrap_or("<unnamed>"));
         default(info);
     }));
+}
+
+pub fn log_from_kotlin(tag: &str, msg: &str) {
+    let formatted = format!("[{tag}] {msg}");
+    if LOG_INITIALIZED.load(Ordering::Acquire) {
+        log::info!(target: "ytm_rs::kotlin", "{formatted}");
+    } else {
+        let mut guard = EARLY_KOTLIN_LOGS.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.len() < 128 {
+            guard.push(formatted);
+        }
+    }
+}
+
+pub fn share_logs() {
+    log::logger().flush();
+    let dir = data_dir();
+    let cur = std::fs::read_to_string(dir.join("aeri.log")).unwrap_or_default();
+    let prev = std::fs::read_to_string(dir.join("aeri.prev.log")).unwrap_or_default();
+    let mut combined = String::with_capacity(cur.len() + prev.len() + 128);
+    combined.push_str("--- Current Session (aeri.log) ---\n");
+    if cur.is_empty() {
+        combined.push_str("(empty)\n");
+    } else {
+        combined.push_str(&cur);
+        if !combined.ends_with('\n') {
+            combined.push('\n');
+        }
+    }
+    if !prev.trim().is_empty() {
+        combined.push_str("\n--- Previous Session (aeri.prev.log) ---\n");
+        combined.push_str(&prev);
+        if !combined.ends_with('\n') {
+            combined.push('\n');
+        }
+    }
+    bridge::share_log_file(&combined);
 }
 
 // ------------------------------------------------------------------ entrypoint
@@ -425,6 +478,12 @@ pub fn run(app: AndroidApp) {
 
     if let Err(e) = res {
         log::error!("android: eframe exited with error: {e}");
+    }
+    log::info!("android: eframe run_native finished");
+    if !SHUTTING_DOWN.load(Ordering::Acquire) {
+        shutdown_sync();
+    } else {
+        log::logger().flush();
     }
 }
 
